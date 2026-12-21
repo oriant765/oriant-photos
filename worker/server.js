@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import Busboy from "busboy";
 import pg from "pg";
 const { Pool } = pg;
-import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import unzipper from "unzipper";
 
@@ -72,27 +72,104 @@ async function processArchive(stream,user){
  }
  return stats;
 }
+async function ensureArchiveJobsTable(){
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.archive_jobs (
+  id uuid PRIMARY KEY,
+  owner_id uuid NOT NULL,
+  storage_node_id uuid NOT NULL,
+  object_key text NOT NULL,
+  original_name text NOT NULL,
+  status text NOT NULL DEFAULT 'queued',
+  result jsonb,
+  error text,
+  attempts integer NOT NULL DEFAULT 0,
+  locked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  completed_at timestamptz
+ )`);
+ await pool.query("CREATE INDEX IF NOT EXISTS archive_jobs_queue_idx ON public.archive_jobs(status,created_at)");
+}
 async function handleArchive(req,res,user){
- const busboy=Busboy({headers:req.headers,limits:{files:1,fileSize:5*1024**3,fields:10}});
- let archivePromise=null,archiveError=null,result=null;
+ const busboy=Busboy({headers:req.headers,limits:{files:1,fileSize:5*1024**3,fields:5}});
+ let uploadPromise=null,uploadError=null,result=null;
  busboy.on("file",(fieldName,stream,info)=>{
   if(fieldName!=="file"){stream.resume();return;}
-  stream.on("limit",()=>{archiveError=Object.assign(new Error("ZIP-архив превышает лимит 5 ГБ."),{status:413});});
-  archivePromise=(async()=>{
+  stream.on("limit",()=>{uploadError=Object.assign(new Error("ZIP-архив превышает лимит 5 ГБ."),{status:413});});
+  uploadPromise=(async()=>{
    if(!String(info.filename||"").toLowerCase().endsWith(".zip")){stream.resume();throw Object.assign(new Error("Поддерживаются только ZIP-архивы."),{status:400});}
-   result=await processArchive(stream,user);
-   if(stream.truncated)throw Object.assign(new Error("ZIP-архив обрезан: превышен лимит загрузки."),{status:413});
-  })().catch(error=>{archiveError=error;});
+   await ensureArchiveJobsTable();
+   const node=await chooseNode(),{client,bucket}=clientFor(node),jobId=crypto.randomUUID();
+   const key="archive-jobs/"+user.id+"/"+jobId+".zip";
+   const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:"application/zip"},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
+   await up.done();
+   try{
+    await pool.query("INSERT INTO public.archive_jobs(id,owner_id,storage_node_id,object_key,original_name,status) VALUES($1,$2,$3,$4,$5,'queued')",[jobId,user.id,node.id,key,safeName(info.filename)]);
+   }catch(error){await client.send(new DeleteObjectCommand({Bucket:bucket,Key:key})).catch(()=>{});throw error;}
+   result={jobId,status:"queued",fileName:safeName(info.filename)};
+  })().catch(error=>{uploadError=error;});
  });
- busboy.on("error",error=>{archiveError=error;});
+ busboy.on("error",error=>{uploadError=error;});
  busboy.on("close",async()=>{
-  if(archivePromise)await archivePromise;
-  if(archiveError)return json(res,archiveError.status||400,{error:archiveError.message||"Не удалось распаковать архив."});
+  if(uploadPromise)await uploadPromise;
+  if(uploadError)return json(res,uploadError.status||400,{error:uploadError.message||"Не удалось принять ZIP-архив."});
   if(!result)return json(res,400,{error:"ZIP-архив не получен."});
-  return json(res,200,result);
+  return json(res,202,result);
  });
  req.pipe(busboy);
 }
+async function getArchiveJob(req,res,user,url){
+ const id=String(url.searchParams.get("id")||"");
+ if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid job id"});
+ await ensureArchiveJobsTable();
+ const r=await pool.query("SELECT id,original_name,status,result,error,created_at,completed_at FROM public.archive_jobs WHERE id=$1 AND owner_id=$2",[id,user.id]);
+ if(!r.rows[0])return json(res,404,{error:"Archive job not found"});
+ return json(res,200,r.rows[0]);
+}
+async function claimArchiveJob(){
+ const db=await pool.connect();
+ try{
+  await db.query("BEGIN");
+  const picked=await db.query(`SELECT id FROM public.archive_jobs
+   WHERE status='queued' OR (status='processing' AND locked_at < now()-interval '30 minutes')
+   ORDER BY created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`);
+  if(!picked.rows[0]){await db.query("COMMIT");return null;}
+  const updated=await db.query(`UPDATE public.archive_jobs SET status='processing',locked_at=now(),attempts=attempts+1,updated_at=now(),error=NULL
+   WHERE id=$1 RETURNING *`,[picked.rows[0].id]);
+  await db.query("COMMIT");return updated.rows[0];
+ }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}
+ finally{db.release();}
+}
+async function processArchiveJob(job){
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[job.storage_node_id]);
+ const node=nodeResult.rows[0];if(!node)throw new Error("Archive storage bucket is no longer available");
+ const {client,bucket}=clientFor(node);
+ try{
+  const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:job.object_key}));
+  if(!object.Body)throw new Error("Archive object is empty");
+  const stats=await processArchive(object.Body,{id:job.owner_id,email:"Oriant"});
+  await pool.query("UPDATE public.archive_jobs SET status='completed',result=$1::jsonb,completed_at=now(),locked_at=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(stats),job.id]);
+ }finally{
+  await client.send(new DeleteObjectCommand({Bucket:bucket,Key:job.object_key})).catch(()=>{});
+ }
+}
+async function runArchiveWorker(){
+ await ensureArchiveJobsTable();
+ console.log("Oriant Photos archive worker started");
+ for(;;){
+  try{
+   const job=await claimArchiveJob();
+   if(!job){await new Promise(resolve=>setTimeout(resolve,2500));continue;}
+   console.log("Processing archive job",job.id,job.original_name);
+   try{await processArchiveJob(job);}
+   catch(error){
+    console.error("Archive job failed",job.id,error?.stack||error);
+    await pool.query("UPDATE public.archive_jobs SET status='failed',error=$1,completed_at=now(),locked_at=NULL,updated_at=now() WHERE id=$2",[String(error?.message||"Archive processing failed").slice(0,1000),job.id]).catch(()=>{});
+   }
+  }catch(error){console.error("Archive worker loop error",error?.stack||error);await new Promise(resolve=>setTimeout(resolve,5000));}
+ }
+}
+
 
 
 function cors(req,res){
@@ -203,11 +280,11 @@ const server=http.createServer(async(req,res)=>{
     storage001Configured:!!(process.env.HF_S3_ACCESS_KEY_001&&process.env.HF_S3_SECRET_KEY_001),
     storage002Configured:!!(process.env.HF_S3_ACCESS_KEY_002&&process.env.HF_S3_SECRET_KEY_002)
   });
-  if(req.method!=="POST"||(url.pathname!=="/upload"&&url.pathname!=="/thumbnail"&&url.pathname!=="/upload-archive"))return json(res,404,{error:"Not found"});
+  if(req.method==="GET"&&url.pathname==="/archive-job"){try{const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});return await getArchiveJob(req,res,user,url);}catch(error){console.error(error);return json(res,500,{error:"Could not read archive status"});}}\n  if(req.method!=="POST"||(url.pathname!=="/upload"&&url.pathname!=="/thumbnail"&&url.pathname!=="/upload-archive"))return json(res,404,{error:"Not found"});
   try{
     const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});
     if(url.pathname==="/upload-archive")return handleArchive(req,res,user);
     return handleUpload(req,res,user,url.pathname==="/thumbnail"?"thumbnail":"original");
   }catch(error){console.error(error);return json(res,500,{error:error.message||"Internal error"});}
 });
-server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT));
+if(process.env.ARCHIVE_WORKER_MODE==="true"){runArchiveWorker().catch(error=>{console.error(error);process.exit(1);});}\nelse server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT));
