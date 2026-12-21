@@ -66,7 +66,7 @@ export default async function handler(req, res) {
 
     if (req.method === "GET") {
       const view = String(req.query.view || "all");
-      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 60));
+      const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 1000));
       const q = String(req.query.q || "").slice(0, 160);
       const type = String(req.query.type || "");
       const params = [user.id];
@@ -244,6 +244,8 @@ export default async function handler(req, res) {
     if (action === "stats") {
       const result = await db.query(
         `SELECT n.name,COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)::bigint AS used_bytes,
+         (100::bigint * 1024 * 1024 * 1024) AS capacity_bytes,
+         GREATEST(0::bigint,(100::bigint * 1024 * 1024 * 1024)-COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS remaining_bytes,
          COUNT(m.id) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS file_count
          FROM public.storage_nodes n LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.owner_id=$1
          GROUP BY n.id ORDER BY n.priority`,
