@@ -147,6 +147,20 @@ export default async function handler(req, res) {
       return send(res, 200, { uploadUrl, mediaId, key, storage: node.name });
     }
 
+    if (action === "cancel-upload") {
+      const result = await db.query(
+        "SELECT id,storage_node_id,object_key FROM public.media_items WHERE id=$1 AND owner_id=$2 AND status='uploading'",
+        [body.mediaId,user.id]
+      );
+      const row = result.rows[0];
+      if (!row) return send(res,404,{error:"Загрузка не найдена."});
+      const node = await getNode(db,row.storage_node_id);
+      const {client,bucket} = storageConfig(node);
+      await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.object_key}));
+      await db.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[body.mediaId,user.id]);
+      return send(res,200,{ok:true});
+    }
+
     if (action === "upload-complete") {
       if (body.purpose === "thumbnail") {
         const media = await db.query(
