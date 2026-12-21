@@ -1,4 +1,4 @@
-import { verifyToken } from "./_auth.js";
+import { verifyToken } from "../lib/auth.js";
 import pg from "pg";
 const { Pool } = pg;
 import {
