@@ -1,0 +1,13 @@
+{
+  "name": "oriant-photos-worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.750.0",
+    "@aws-sdk/lib-storage": "3.750.0",
+    "busboy": "1.6.0",
+    "pg": "8.13.1"
+  }
+}
