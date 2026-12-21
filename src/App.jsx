@@ -142,7 +142,7 @@ export default function App() {
     if(!supabase)return;
     const value=email.trim();if(!value)return;
     try{
-      const {error}=await supabase.auth.signInWithOtp({email:value,options:{emailRedirectTo:window.location.origin,shouldCreateUser:true}});
+      const {error}=await supabase.auth.signInWithOtp({email:value,options:{shouldCreateUser:true}});
       if(error)throw error;setEmailSent(true);
     }catch(err){setAuthError(err.message||'Не удалось отправить ссылку.');}
   }
