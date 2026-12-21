@@ -103,6 +103,7 @@ async function handleArchive(req,res,user){
    const key="archive-jobs/"+user.id+"/"+jobId+".zip";
    const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:"application/zip"},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
    await up.done();
+   if(stream.truncated){await client.send(new DeleteObjectCommand({Bucket:bucket,Key:key})).catch(()=>{});throw Object.assign(new Error("ZIP-архив превышает лимит 5 ГБ."),{status:413});}
    try{
     await pool.query("INSERT INTO public.archive_jobs(id,owner_id,storage_node_id,object_key,original_name,status) VALUES($1,$2,$3,$4,$5,'queued')",[jobId,user.id,node.id,key,safeName(info.filename)]);
    }catch(error){await client.send(new DeleteObjectCommand({Bucket:bucket,Key:key})).catch(()=>{});throw error;}
