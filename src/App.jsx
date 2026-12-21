@@ -11,6 +11,25 @@ const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 
+
+function uploadWithProgress(url,form,token,onProgress){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST',url);
+    xhr.setRequestHeader('Authorization','Bearer '+token);
+    xhr.upload.onprogress=(event)=>{
+      if(event.lengthComputable)onProgress?.(event.loaded,event.total);
+    };
+    xhr.onload=()=>{
+      let data={};try{data=JSON.parse(xhr.responseText||'{}')}catch{}
+      resolve({ok:xhr.status>=200&&xhr.status<300,status:xhr.status,json:async()=>data});
+    };
+    xhr.onerror=()=>reject(new Error('Соединение прервано во время загрузки.'));
+    xhr.onabort=()=>reject(new Error('Загрузка отменена.'));
+    xhr.send(form);
+  });
+}
+
 function formatBytes(bytes=0) {
   const n=Number(bytes)||0;
   if(n<1024) return n+' Б';
@@ -93,7 +112,7 @@ export default function App() {
   const [password,setPassword]=useState(''),[authError,setAuthError]=useState('');
   const [view,setView]=useState('all'),[type,setType]=useState('all'),[query,setQuery]=useState('');
   const [items,setItems]=useState([]),[stats,setStats]=useState(null),[loading,setLoading]=useState(false);
-  const [uploading,setUploading]=useState(false),[uploadText,setUploadText]=useState(''),[uploadProgress,setUploadProgress]=useState(0);
+  const [uploading,setUploading]=useState(false),[uploadText,setUploadText]=useState(''),[uploadProgress,setUploadProgress]=useState(0),[uploadTransfer,setUploadTransfer]=useState(null);
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[selected,setSelected]=useState(null);
   const [month,setMonth]=useState(new Date().getMonth()),[year,setYear]=useState(new Date().getFullYear()),[selectedDay,setSelectedDay]=useState(null);
   const [mobileNav,setMobileNav]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[previewUrl,setPreviewUrl]=useState(null);
@@ -143,7 +162,7 @@ export default function App() {
 
   async function uploadFiles(fileList){
     const files=Array.from(fileList||[]);if(!files.length||!token)return;
-    setUploading(true);setUploadProgress(0);setError('');
+    setUploading(true);setUploadProgress(0);setUploadTransfer(null);setError('');
     let done=0,failed=0,skipped=0,ignored=0,processed=0;
     for(const file of files){
       let mediaId=null;
@@ -153,10 +172,10 @@ export default function App() {
           if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
           setUploadText('Отправка архива на сервер: '+file.name);
           const archiveForm=new FormData();archiveForm.append('file',file,file.name);
-          const archiveResponse=await fetch(WORKER_URL+'/upload-archive',{method:'POST',headers:{Authorization:'Bearer '+token},body:archiveForm});
+          const archiveResponse=await uploadWithProgress(WORKER_URL+'/upload-archive',archiveForm,token,(loaded,total)=>setUploadTransfer({loaded,total}));
           const archiveResult=await archiveResponse.json().catch(()=>({}));
           if(!archiveResponse.ok)throw new Error(archiveResult.error||'Не удалось передать ZIP-архив воркеру.');
-          setUploadText('Архив принят. Отдельный воркер распаковывает: '+file.name);
+          setUploadTransfer(null);setUploadText('Архив принят. Отдельный воркер распаковывает: '+file.name);
           let jobStatus=null;
           for(let attempt=0;attempt<360;attempt++){
             await new Promise(resolve=>setTimeout(resolve,2000));
@@ -179,7 +198,7 @@ export default function App() {
         Object.entries({file_name:file.name,mime_type:file.type,size:String(file.size),capture_at:meta.captureAt,width:meta.width||'',height:meta.height||'',duration:meta.duration||'',camera_make:meta.cameraMake||'',camera_model:meta.cameraModel||''}).forEach(([k,v])=>form.append(k,String(v)));
         form.append('file',file,file.name);
         setUploadText('Загрузка: '+file.name);
-        const response=await fetch(WORKER_URL+'/upload',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
+        const response=await uploadWithProgress(WORKER_URL+'/upload',form,token,(loaded,total)=>setUploadTransfer({loaded,total}));
         const created=await response.json().catch(()=>({}));
         if(response.status===409){skipped++;processed++;setUploadProgress(Math.round((processed/files.length)*100));continue;}
         if(!response.ok)throw new Error(created.error||'Не удалось передать файл в хранилище.');
@@ -203,7 +222,7 @@ export default function App() {
       processed++;
       setUploadProgress(Math.round((processed/files.length)*100));
     }
-    setUploading(false);setUploadText('');
+    setUploading(false);setUploadText('');setUploadTransfer(null);
     if(done||skipped||failed||ignored)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(ignored?' · неподдерживаемых: '+ignored:'')+(failed?' · ошибок: '+failed:''));
     await load();
   }
@@ -277,7 +296,7 @@ export default function App() {
     <main className="main">
       <header className="topbar"><div className="top-left"><button className="mobile-menu" onClick={()=>setMobileNav(!mobileNav)}><Menu size={19}/></button><div className="breadcrumb">Моя библиотека <span>/</span> {pageTitle}</div></div><div className="top-actions"><label className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Поиск по архиву"/></label><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')} title="Переключить тему">{theme==='light'?<Moon size={17}/>:<Sun size={17}/>}</button><button className="upload-top" onClick={()=>inputRef.current?.click()} disabled={uploading}><Upload size={17}/> Загрузить</button></div></header>
       <section className="welcome"><div><div className="eyebrow"><span className="live-dot"/> ВАШ ЛИЧНЫЙ АРХИВ</div><h1>Воспоминания,<br/><em>собранные вместе.</em></h1><p>Фотографии и видео в одном месте. Найдите любой момент по дате съёмки.</p></div><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-core"><Aperture size={45}/></div><div className="art-dot dot-one"/><div className="art-dot dot-two"/></div></section>
-      {uploading&&<div className="upload-progress"><div className="progress-copy"><span><LoaderCircle size={15} className="spin"/> {uploadText||'Загрузка файлов…'}</span><b>{uploadProgress}%</b></div><div className="progress-track"><i style={{width:uploadProgress+'%'}}/></div></div>}
+      {uploading&&<div className="upload-progress"><div className="progress-copy"><span><LoaderCircle size={15} className="spin"/> {uploadText||'Загрузка файлов…'}</span><b>{uploadTransfer?.total?Math.round(uploadTransfer.loaded/uploadTransfer.total*100)+'%':uploadProgress+'%'}</b></div><div className="progress-track"><i style={{width:(uploadTransfer?.total?Math.round(uploadTransfer.loaded/uploadTransfer.total*100):uploadProgress)+'%'}}/></div>{uploadTransfer?.total>0&&<div className="progress-bytes">{formatBytes(uploadTransfer.loaded)} из {formatBytes(uploadTransfer.total)} загружено</div>}</div>}
       {error&&<div className="alert-error"><AlertCircle size={17}/><span>{error}</span><button onClick={()=>setError('')}><X size={16}/></button></div>}
       {notice&&<div className="alert-success"><Check size={17}/>{notice}</div>}
       <section className="content-grid">
