@@ -4,7 +4,7 @@ import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Search, Upload,
   CloudUpload, HardDrive, Download, Sun, Moon, LogOut, LoaderCircle, X,
   ImagePlus, RefreshCw, Check, AlertCircle, Film, RotateCcw, ArrowUpRight,
-  FolderOpen, FileArchive, Search
+  FolderOpen, FileArchive
 } from 'lucide-react';
 
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
