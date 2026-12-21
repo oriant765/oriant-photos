@@ -164,14 +164,16 @@ export default function App() {
         const put=await fetch(created.uploadUrl,{method:'PUT',headers:{'Content-Type':file.type},body:file});
         if(!put.ok)throw new Error('Не удалось передать файл в хранилище (HTTP '+put.status+').');
         await api('upload-complete',{mediaId});
-        const thumb=await makeThumbnail(file,file.type.startsWith('video/'));
-        if(thumb){
-          const signed=await api('upload-url',{purpose:'thumbnail',mediaId,size:thumb.size,mimeType:'image/jpeg'});
-          const thumbPut=await fetch(signed.uploadUrl,{method:'PUT',headers:{'Content-Type':'image/jpeg'},body:thumb});
-          if(thumbPut.ok)await api('upload-complete',{purpose:'thumbnail',mediaId});
-        }
+        try {
+          const thumb=await makeThumbnail(file,file.type.startsWith('video/'));
+          if(thumb){
+            const signed=await api('upload-url',{purpose:'thumbnail',mediaId,size:thumb.size,mimeType:'image/jpeg'});
+            const thumbPut=await fetch(signed.uploadUrl,{method:'PUT',headers:{'Content-Type':'image/jpeg'},body:thumb});
+            if(thumbPut.ok)await api('upload-complete',{purpose:'thumbnail',mediaId});
+          }
+        } catch(thumbError) { console.warn('Thumbnail generation skipped:',thumbError); }
         done++;
-      }catch(e){failed++;setError(e.message||'Ошибка загрузки.');}
+      }catch(e){if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}failed++;setError(e.message||'Ошибка загрузки.');}
       setUploadProgress(Math.round(((done+failed)/files.length)*100));
     }
     setUploading(false);setUploadText('');
