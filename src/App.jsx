@@ -144,7 +144,7 @@ export default function App() {
   async function uploadFiles(fileList){
     const files=Array.from(fileList||[]);if(!files.length||!token)return;
     setUploading(true);setUploadProgress(0);setError('');
-    let done=0,failed=0,skipped=0,processed=0;
+    let done=0,failed=0,skipped=0,ignored=0,processed=0;
     for(const file of files){
       let mediaId=null;
       try{
@@ -156,7 +156,7 @@ export default function App() {
           const archiveResponse=await fetch(WORKER_URL+'/upload-archive',{method:'POST',headers:{Authorization:'Bearer '+token},body:archiveForm});
           const archiveResult=await archiveResponse.json().catch(()=>({}));
           if(!archiveResponse.ok)throw new Error(archiveResult.error||'Не удалось обработать ZIP-архив.');
-          done+=Number(archiveResult.uploaded||0);skipped+=Number(archiveResult.skipped||0);failed+=Number(archiveResult.failed||0);
+          done+=Number(archiveResult.uploaded||0);skipped+=Number(archiveResult.skipped||0);failed+=Number(archiveResult.failed||0);ignored+=Number(archiveResult.ignored||0);
           processed++;setUploadProgress(Math.round(processed/files.length*100));continue;
         }
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
@@ -169,6 +169,7 @@ export default function App() {
         setUploadText('Загрузка: '+file.name);
         const response=await fetch(WORKER_URL+'/upload',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
         const created=await response.json().catch(()=>({}));
+        if(response.status===409){skipped++;processed++;setUploadProgress(Math.round((processed/files.length)*100));continue;}
         if(!response.ok)throw new Error(created.error||'Не удалось передать файл в хранилище.');
         mediaId=created.mediaId;
         setUploadText('Создание миниатюры: '+file.name);
@@ -191,7 +192,7 @@ export default function App() {
       setUploadProgress(Math.round((processed/files.length)*100));
     }
     setUploading(false);setUploadText('');
-    if(done||skipped||failed)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(failed?' · ошибок: '+failed:''));
+    if(done||skipped||failed||ignored)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(ignored?' · неподдерживаемых: '+ignored:'')+(failed?' · ошибок: '+failed:''));
     await load();
   }
 
