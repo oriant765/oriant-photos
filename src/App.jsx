@@ -155,8 +155,20 @@ export default function App() {
           const archiveForm=new FormData();archiveForm.append('file',file,file.name);
           const archiveResponse=await fetch(WORKER_URL+'/upload-archive',{method:'POST',headers:{Authorization:'Bearer '+token},body:archiveForm});
           const archiveResult=await archiveResponse.json().catch(()=>({}));
-          if(!archiveResponse.ok)throw new Error(archiveResult.error||'Не удалось обработать ZIP-архив.');
-          done+=Number(archiveResult.uploaded||0);skipped+=Number(archiveResult.skipped||0);failed+=Number(archiveResult.failed||0);ignored+=Number(archiveResult.ignored||0);
+          if(!archiveResponse.ok)throw new Error(archiveResult.error||'Не удалось передать ZIP-архив воркеру.');
+          setUploadText('Архив принят. Отдельный воркер распаковывает: '+file.name);
+          let jobStatus=null;
+          for(let attempt=0;attempt<360;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,2000));
+            const statusResponse=await fetch(WORKER_URL+'/archive-job?id='+encodeURIComponent(archiveResult.jobId),{headers:{Authorization:'Bearer '+token}});
+            const statusData=await statusResponse.json().catch(()=>({}));
+            if(!statusResponse.ok)throw new Error(statusData.error||'Не удалось проверить статус распаковки.');
+            if(statusData.status==='completed'){jobStatus=statusData;break;}
+            if(statusData.status==='failed')throw new Error(statusData.error||'Отдельный воркер не смог распаковать архив.');
+            setUploadText('Воркер распаковывает архив: '+file.name+' · '+(attempt+1)*2+' сек.');
+          }
+          if(!jobStatus)throw new Error('Архив принят сервером и продолжает обрабатываться. Его можно проверить позже в библиотеке.');
+          done+=Number(jobStatus.result?.uploaded||0);skipped+=Number(jobStatus.result?.skipped||0);failed+=Number(jobStatus.result?.failed||0);ignored+=Number(jobStatus.result?.ignored||0);
           processed++;setUploadProgress(Math.round(processed/files.length*100));continue;
         }
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
