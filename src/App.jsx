@@ -103,8 +103,6 @@ export default function App() {
   const [mobileNav,setMobileNav]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[previewUrl,setPreviewUrl]=useState(null);
   const inputRef=useRef(null);
   const token=session?.access_token;
-  useEffect(()=>{let active=true;setPreviewUrl(null);if(selected&&token){api('preview',{mediaId:selected.id}).then(data=>{if(active)setPreviewUrl(data.url)}).catch(e=>{if(active)setError(e.message)});}return()=>{active=false}},[selected?.id,token,api]);
-
   useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('oriant-photos-theme',theme)}catch{}},[theme]);
   useEffect(()=>{
     if(!supabase){setAuthLoading(false);setAuthError('Не настроено подключение к Supabase.');return;}
@@ -121,6 +119,8 @@ export default function App() {
     if(!response.ok) throw new Error(data.error||'Ошибка запроса');
     return data;
   },[token]);
+
+  useEffect(()=>{let active=true;setPreviewUrl(null);if(selected&&token){api('preview',{mediaId:selected.id}).then(data=>{if(active)setPreviewUrl(data.url)}).catch(e=>{if(active)setError(e.message)});}return()=>{active=false}},[selected?.id,token,api]);
 
   const load=useCallback(async()=>{
     if(!token){setItems([]);setStats(null);return;}
