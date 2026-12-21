@@ -143,8 +143,7 @@ export default async function handler(req, res) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
         [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : "other",size,node.id,key,validCapture,body.width || null,body.height || null,body.duration || null,body.cameraMake || null,body.cameraModel || null]
       );
-      const uploadUrl = await getSignedUrl(client, new PutObjectCommand({
-      }), { expiresIn: 900 });
+      const uploadUrl = await getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: mimeType }), { expiresIn: 900 });
       return send(res, 200, { uploadUrl, mediaId, key, storage: node.name });
     }
 
