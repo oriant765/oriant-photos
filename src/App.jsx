@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import exifr from 'exifr';
 import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Search, Upload,
   CloudUpload, HardDrive, Download, Sun, Moon, LogOut, LoaderCircle, X,
@@ -71,11 +70,8 @@ async function videoCreationDate(file) {
   return new Date(file.lastModified || Date.now()).toISOString();
 }
 async function readFileMetadata(file) {
-  const isVideo=file.type.startsWith('video/');
-  let meta={};
-  if(!isVideo) { try { meta=await exifr.parse(file,{tiff:true,exif:true,xmp:true,iptc:false,icc:false})||{}; } catch {} }
-  let duration=null,width=meta.ImageWidth||meta.ExifImageWidth||null,height=meta.ImageHeight||meta.ExifImageHeight||null;
-  if(isVideo) {
+  if(file.type.startsWith('video/')) {
+    let duration=null,width=null,height=null;
     const url=URL.createObjectURL(file);
     try {
       const video=document.createElement('video'); video.preload='metadata'; video.src=url;
@@ -84,7 +80,7 @@ async function readFileMetadata(file) {
     } catch {} finally { URL.revokeObjectURL(url); }
     return {captureAt:await videoCreationDate(file),duration,width,height,cameraMake:null,cameraModel:null};
   }
-  return {captureAt:getCaptureDate(meta,file),duration,width,height,cameraMake:meta.Make||null,cameraModel:meta.Model||null};
+  return {captureAt:new Date(file.lastModified||Date.now()).toISOString(),duration:null,width:null,height:null,cameraMake:null,cameraModel:null};
 }
 async function makeThumbnail(file,isVideo) {
   let bitmap=null,url=null,video=null;
@@ -198,7 +194,7 @@ export default function App() {
         const meta=await readFileMetadata(file);
         if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
         const form=new FormData();
-        Object.entries({file_name:file.name,mime_type:file.type,size:String(file.size),capture_at:meta.captureAt,width:meta.width||'',height:meta.height||'',duration:meta.duration||'',camera_make:meta.cameraMake||'',camera_model:meta.cameraModel||''}).forEach(([k,v])=>form.append(k,String(v)));
+        Object.entries({file_name:file.name,mime_type:file.type,size:String(file.size),last_modified:String(file.lastModified||Date.now()),capture_at:meta.captureAt,width:meta.width||'',height:meta.height||'',duration:meta.duration||'',camera_make:meta.cameraMake||'',camera_model:meta.cameraModel||''}).forEach(([k,v])=>form.append(k,String(v)));
         form.append('file',file,file.name);
         setUploadText('Загрузка: '+file.name);
         const response=await uploadWithProgress(WORKER_URL+'/upload',form,token,reportTransfer);
