@@ -120,7 +120,7 @@ export default async function handler(req, res) {
         const node = await getNode(db, media.rows[0].storage_node_id);
         const { client, bucket } = storageConfig(node);
         const key = "thumbnails/" + user.id + "/" + media.rows[0].id + ".jpg";
-        const command = new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: "image/jpeg", ContentLength: size });
+        const command = new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: "image/jpeg" });
         const uploadUrl = await getSignedUrl(client, command, { expiresIn: 600 });
         return send(res, 200, { uploadUrl, key, mediaId: media.rows[0].id, purpose });
       }
@@ -144,8 +144,6 @@ export default async function handler(req, res) {
         [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : "other",size,node.id,key,validCapture,body.width || null,body.height || null,body.duration || null,body.cameraMake || null,body.cameraModel || null]
       );
       const uploadUrl = await getSignedUrl(client, new PutObjectCommand({
-        Bucket: bucket, Key: key, ContentType: mimeType, ContentLength: size,
-        Metadata: { owner: user.id, mediaid: mediaId }
       }), { expiresIn: 900 });
       return send(res, 200, { uploadUrl, mediaId, key, storage: node.name });
     }
@@ -177,6 +175,16 @@ export default async function handler(req, res) {
         [head.ContentLength || 0,body.mediaId,user.id]
       );
       return send(res, 200, { ok: true });
+    }
+
+    if (action === "preview") {
+      const media = await db.query("SELECT id,storage_node_id,object_key,original_name,mime_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL", [body.mediaId,user.id]);
+      if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
+      const row = media.rows[0], node = await getNode(db,row.storage_node_id);
+      const { client,bucket } = storageConfig(node);
+      const disposition = "inline; filename*=UTF-8''" + encodeURIComponent(row.original_name);
+      const url = await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentDisposition:disposition,ResponseContentType:row.mime_type}),{expiresIn:900});
+      return send(res,200,{url});
     }
 
     if (action === "download") {
