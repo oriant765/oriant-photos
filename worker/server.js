@@ -22,7 +22,7 @@ async function ensureMetadataJobsTable(){
  await pool.query(`CREATE TABLE IF NOT EXISTS public.metadata_jobs (
   id uuid PRIMARY KEY,
   owner_id uuid NOT NULL,
-  media_id uuid NOT NULL,
+  media_id uuid NOT NULL UNIQUE,
   storage_node_id uuid NOT NULL,
   object_key text NOT NULL,
   fallback_at timestamptz,
