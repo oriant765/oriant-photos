@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
 import exifr from 'exifr';
 import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Search, Upload,
@@ -8,10 +7,7 @@ import {
   AlertCircle, Film, RotateCcw, Settings, ArrowUpRight
 } from 'lucide-react';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
-const supabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 
@@ -94,7 +90,7 @@ async function makeThumbnail(file,isVideo) {
 export default function App() {
   const [theme,setTheme]=useState(()=>{try{return localStorage.getItem('oriant-photos-theme')||'light'}catch{return 'light'}});
   const [session,setSession]=useState(null),[authLoading,setAuthLoading]=useState(true);
-  const [email,setEmail]=useState(''),[emailSent,setEmailSent]=useState(false),[otp,setOtp]=useState(''),[authError,setAuthError]=useState('');
+  const [password,setPassword]=useState(''),[authError,setAuthError]=useState('');
   const [view,setView]=useState('all'),[type,setType]=useState('all'),[query,setQuery]=useState('');
   const [items,setItems]=useState([]),[stats,setStats]=useState(null),[loading,setLoading]=useState(false);
   const [uploading,setUploading]=useState(false),[uploadText,setUploadText]=useState(''),[uploadProgress,setUploadProgress]=useState(0);
@@ -104,12 +100,7 @@ export default function App() {
   const inputRef=useRef(null);
   const token=session?.access_token;
   useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('oriant-photos-theme',theme)}catch{}},[theme]);
-  useEffect(()=>{
-    if(!supabase){setAuthLoading(false);setAuthError('Не настроено подключение к Supabase.');return;}
-    supabase.auth.getSession().then(({data})=>{setSession(data.session);setAuthLoading(false);});
-    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,next)=>{setSession(next);setAuthLoading(false);});
-    return ()=>subscription.unsubscribe();
-  },[]);
+  useEffect(()=>{try{const saved=localStorage.getItem('oriant-photos-session');if(saved){const parsed=JSON.parse(saved);if(parsed?.access_token)setSession(parsed);}}catch{}setAuthLoading(false);},[]);
 
   const api=useCallback(async(action,body={},method='POST',params={})=>{
     const url=new URL('/api/media',window.location.origin);
@@ -139,21 +130,16 @@ export default function App() {
   const notify=(message)=>{setNotice(message);setTimeout(()=>setNotice(''),4200);};
   async function signIn(e){
     e.preventDefault();setAuthError('');
-    if(!supabase)return;
-    const value=email.trim();if(!value)return;
     try{
-      const {error}=await supabase.auth.signInWithOtp({email:value,options:{shouldCreateUser:true}});
-      if(error)throw error;setEmail(value);setEmailSent(true);
-    }catch(err){setAuthError(err.message||'Не удалось отправить ссылку.');}
+      const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.error||'Не удалось войти.');
+      const nextSession={access_token:data.token,user:{email:'Oriant'}};
+      localStorage.setItem('oriant-photos-session',JSON.stringify(nextSession));
+      setSession(nextSession);setPassword('');
+    }catch(err){setAuthError(err.message||'Неверный пароль.');}
   }
-  async function verifyEmailCode(e){
-    e.preventDefault();setAuthError('');
-    try{
-      const {data,error}=await supabase.auth.verifyOtp({email:email.trim(),token:otp.trim(),type:'email'});
-      if(error)throw error;setSession(data.session);setEmailSent(false);setOtp('');
-    }catch(err){setAuthError(err.message||'Неверный или просроченный код.');}
-  }
-  async function signOut(){await supabase?.auth.signOut();setSession(null);setItems([]);}
+  async function signOut(){localStorage.removeItem('oriant-photos-session');setSession(null);setItems([]);setStats(null);}
 
   async function uploadFiles(fileList){
     const files=Array.from(fileList||[]);if(!files.length||!token)return;
@@ -227,7 +213,7 @@ export default function App() {
   const pageTitle=view==='trash'?'Недавно удалённые':view==='favorites'?'Избранное':view==='calendar'?'По датам':type==='image'?'Фотографии':type==='video'?'Видео':'Все файлы';
 
   if(authLoading)return <div className="loading-screen"><Aperture/><span>Загружаем Oriant Photos…</span></div>;
-  if(!session)return <div className="auth-page"><div className="auth-card"><a className="brand" href="/"><span className="brand-mark"><Aperture/></span><span>ORIANT <b>PHOTOS</b></span></a><div className="auth-hero"><span className="eyebrow"><span className="live-dot"/> ЛИЧНЫЙ ФОТОАРХИВ</span><h1>Ваши моменты.<br/><em>Всегда рядом.</em></h1><p>Фотографии и видео в одном месте, аккуратно разложенные по датам съёмки.</p></div>{emailSent?<form className="login-form" onSubmit={verifyEmailCode}><div className="sent-icon"><Check/></div><h2>Введите код из письма</h2><p>Мы отправили одноразовый код на <b>{email}</b>. Введите его здесь — переходить по ссылке не нужно.</p><label htmlFor="otp">Код подтверждения</label><input id="otp" inputMode="numeric" autoComplete="one-time-code" required maxLength={8} placeholder="Код из письма" value={otp} onChange={e=>setOtp(e.target.value)}/><button className="primary-button" type="submit">Подтвердить и войти <ArrowUpRight size={17}/></button><button type="button" className="secondary-button" onClick={()=>{setEmailSent(false);setOtp('');setAuthError('')}}>Изменить адрес</button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}</form>:<form className="login-form" onSubmit={signIn}><label htmlFor="email">Электронная почта</label><input id="email" type="email" autoComplete="email" required placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary-button" type="submit">Получить код для входа <ArrowUpRight size={17}/></button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}<small>Вход по одноразовому коду из письма. Пароль не нужен, перенаправление не требуется.</small></form>}<div className="auth-foot"><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная тема':'Светлая тема'}</button><span>Ваш архив остаётся личным</span></div></div></div>;
+  if(!session)return <div className="auth-page"><div className="auth-card"><a className="brand" href="/"><span className="brand-mark"><Aperture/></span><span>ORIANT <b>PHOTOS</b></span></a><div className="auth-hero"><span className="eyebrow"><span className="live-dot"/> ЛИЧНЫЙ ФОТОАРХИВ</span><h1>Ваши моменты.<br/><em>Всегда рядом.</em></h1><p>Фотографии и видео в одном месте, аккуратно разложенные по датам съёмки.</p></div><form className="login-form" onSubmit={signIn}><label htmlFor="password">Пароль доступа</label><input id="password" type="password" autoComplete="current-password" required placeholder="Введите пароль" value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary-button" type="submit">Войти <ArrowUpRight size={17}/></button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}<small>Закрытый личный фотоархив. Доступ только по паролю.</small></form><div className="auth-foot"><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная тема':'Светлая тема'}</button><span>Ваш архив остаётся личным</span></div></div></div>
 
   return <div className="app-shell">
     <aside className={'sidebar '+(mobileNav?'mobile-open':'')}>
