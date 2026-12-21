@@ -15,7 +15,7 @@ const json=(res,status,data)=>{res.writeHead(status,{"Content-Type":"application
 const safeName=(s)=>String(s||"file").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu,"_").slice(0,140)||"file";
 const mediaMime=(name)=>{
  const ext=String(name).toLowerCase().split(".").pop();
- const map={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp",mp4:"video/mp4",m4v:"video/x-m4v",mov:"video/quicktime",mkv:"video/x-matroska",avi:"video/x-msvideo",webm:"video/webm",3gp:"video/3gpp"};
+ const map={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp",mp4:"video/mp4",m4v:"video/x-m4v",mov:"video/quicktime",mkv:"video/x-matroska",avi:"video/x-msvideo",webm:"video/webm","3gp":"video/3gpp"};
  return map[ext]||null;
 };
 async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
