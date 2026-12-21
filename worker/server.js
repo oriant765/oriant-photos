@@ -19,12 +19,17 @@ function cors(req,res){
   res.setHeader("Access-Control-Allow-Methods","GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers","Authorization,Content-Type");
 }
-async function auth(req){
-  const token=String(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
-  if(!token||!process.env.SUPABASE_URL||!process.env.SUPABASE_ANON_KEY)return null;
-  const r=await fetch(process.env.SUPABASE_URL+"/auth/v1/user",{headers:{apikey:process.env.SUPABASE_ANON_KEY,Authorization:"Bearer "+token}});
-  if(!r.ok)return null;
-  const user=await r.json();return user?.id?user:null;
+function auth(req){
+ const secret=process.env.ORIANT_PHOTOS_PASSWORD,token=String(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
+ if(!secret||!token)return null;
+ const p=token.split(".");if(p.length!==3||p[0]!=="v1")return null;
+ try{
+  const input=p[0]+"."+p[1],expected=crypto.createHmac("sha256",secret).update(input).digest(),given=Buffer.from(p[2],"base64url");
+  if(given.length!==expected.length||!crypto.timingSafeEqual(given,expected))return null;
+  const data=JSON.parse(Buffer.from(p[1],"base64url").toString("utf8"));
+  if(data.sub!=="00000000-0000-4000-8000-000000000001"||!Number.isFinite(data.exp)||data.exp<=Math.floor(Date.now()/1000))return null;
+  return {id:data.sub,email:"Oriant"};
+ }catch{return null;}
 }
 async function chooseNode(){
   const r=await pool.query(`SELECT n.id,n.name,n.namespace,n.bucket_name,
