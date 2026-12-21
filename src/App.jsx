@@ -94,7 +94,7 @@ async function makeThumbnail(file,isVideo) {
 export default function App() {
   const [theme,setTheme]=useState(()=>{try{return localStorage.getItem('oriant-photos-theme')||'light'}catch{return 'light'}});
   const [session,setSession]=useState(null),[authLoading,setAuthLoading]=useState(true);
-  const [email,setEmail]=useState(''),[emailSent,setEmailSent]=useState(false),[authError,setAuthError]=useState('');
+  const [email,setEmail]=useState(''),[emailSent,setEmailSent]=useState(false),[otp,setOtp]=useState(''),[authError,setAuthError]=useState('');
   const [view,setView]=useState('all'),[type,setType]=useState('all'),[query,setQuery]=useState('');
   const [items,setItems]=useState([]),[stats,setStats]=useState(null),[loading,setLoading]=useState(false);
   const [uploading,setUploading]=useState(false),[uploadText,setUploadText]=useState(''),[uploadProgress,setUploadProgress]=useState(0);
@@ -143,8 +143,15 @@ export default function App() {
     const value=email.trim();if(!value)return;
     try{
       const {error}=await supabase.auth.signInWithOtp({email:value,options:{shouldCreateUser:true}});
-      if(error)throw error;setEmailSent(true);
+      if(error)throw error;setEmail(value);setEmailSent(true);
     }catch(err){setAuthError(err.message||'Не удалось отправить ссылку.');}
+  }
+  async function verifyEmailCode(e){
+    e.preventDefault();setAuthError('');
+    try{
+      const {data,error}=await supabase.auth.verifyOtp({email:email.trim(),token:otp.trim(),type:'email'});
+      if(error)throw error;setSession(data.session);setEmailSent(false);setOtp('');
+    }catch(err){setAuthError(err.message||'Неверный или просроченный код.');}
   }
   async function signOut(){await supabase?.auth.signOut();setSession(null);setItems([]);}
 
@@ -220,7 +227,7 @@ export default function App() {
   const pageTitle=view==='trash'?'Недавно удалённые':view==='favorites'?'Избранное':view==='calendar'?'По датам':type==='image'?'Фотографии':type==='video'?'Видео':'Все файлы';
 
   if(authLoading)return <div className="loading-screen"><Aperture/><span>Загружаем Oriant Photos…</span></div>;
-  if(!session)return <div className="auth-page"><div className="auth-card"><a className="brand" href="/"><span className="brand-mark"><Aperture/></span><span>ORIANT <b>PHOTOS</b></span></a><div className="auth-hero"><span className="eyebrow"><span className="live-dot"/> ЛИЧНЫЙ ФОТОАРХИВ</span><h1>Ваши моменты.<br/><em>Всегда рядом.</em></h1><p>Фотографии и видео в одном месте, аккуратно разложенные по датам съёмки.</p></div>{emailSent?<div className="sent-box"><div className="sent-icon"><Check/></div><h2>Проверьте почту</h2><p>Мы отправили ссылку для входа на <b>{email}</b>. Откройте письмо и перейдите по ссылке.</p><button className="secondary-button" onClick={()=>setEmailSent(false)}>Изменить адрес</button></div>:<form className="login-form" onSubmit={signIn}><label htmlFor="email">Электронная почта</label><input id="email" type="email" autoComplete="email" required placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary-button" type="submit">Получить ссылку для входа <ArrowUpRight size={17}/></button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}<small>Вход по одноразовой ссылке из письма. Пароль не нужен.</small></form>}<div className="auth-foot"><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная тема':'Светлая тема'}</button><span>Ваш архив остаётся личным</span></div></div></div>;
+  if(!session)return <div className="auth-page"><div className="auth-card"><a className="brand" href="/"><span className="brand-mark"><Aperture/></span><span>ORIANT <b>PHOTOS</b></span></a><div className="auth-hero"><span className="eyebrow"><span className="live-dot"/> ЛИЧНЫЙ ФОТОАРХИВ</span><h1>Ваши моменты.<br/><em>Всегда рядом.</em></h1><p>Фотографии и видео в одном месте, аккуратно разложенные по датам съёмки.</p></div>{emailSent?<form className="login-form" onSubmit={verifyEmailCode}><div className="sent-icon"><Check/></div><h2>Введите код из письма</h2><p>Мы отправили одноразовый код на <b>{email}</b>. Введите его здесь — переходить по ссылке не нужно.</p><label htmlFor="otp">Код подтверждения</label><input id="otp" inputMode="numeric" autoComplete="one-time-code" required maxLength={8} placeholder="Код из письма" value={otp} onChange={e=>setOtp(e.target.value)}/><button className="primary-button" type="submit">Подтвердить и войти <ArrowUpRight size={17}/></button><button type="button" className="secondary-button" onClick={()=>{setEmailSent(false);setOtp('');setAuthError('')}}>Изменить адрес</button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}</form>:<form className="login-form" onSubmit={signIn}><label htmlFor="email">Электронная почта</label><input id="email" type="email" autoComplete="email" required placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary-button" type="submit">Получить код для входа <ArrowUpRight size={17}/></button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}<small>Вход по одноразовому коду из письма. Пароль не нужен, перенаправление не требуется.</small></form>}<div className="auth-foot"><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная тема':'Светлая тема'}</button><span>Ваш архив остаётся личным</span></div></div></div>;
 
   return <div className="app-shell">
     <aside className={'sidebar '+(mobileNav?'mobile-open':'')}>
