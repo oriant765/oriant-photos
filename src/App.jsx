@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import exifr from 'exifr';
 import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Search, Upload,
-  CloudUpload, HardDrive, Download, Sun, Moon, LogOut, ChevronLeft,
-  ChevronRight, LoaderCircle, X, ImagePlus, RefreshCw, Menu, Check,
-  AlertCircle, Film, RotateCcw, Settings, ArrowUpRight
+  CloudUpload, HardDrive, Download, Sun, Moon, LogOut, LoaderCircle, X,
+  ImagePlus, RefreshCw, Check, AlertCircle, Film, RotateCcw, ArrowUpRight,
+  FolderOpen, FileArchive, Search
 } from 'lucide-react';
 
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
@@ -110,13 +110,13 @@ export default function App() {
   const [theme,setTheme]=useState(()=>{try{return localStorage.getItem('oriant-photos-theme')||'light'}catch{return 'light'}});
   const [session,setSession]=useState(null),[authLoading,setAuthLoading]=useState(true);
   const [password,setPassword]=useState(''),[authError,setAuthError]=useState('');
-  const [view,setView]=useState('all'),[type,setType]=useState('all'),[query,setQuery]=useState('');
+  const [view,setView]=useState('all'),[type,setType]=useState('all'),[query,setQuery]=useState(''),[activeTab,setActiveTab]=useState('library');
   const [items,setItems]=useState([]),[stats,setStats]=useState(null),[loading,setLoading]=useState(false);
   const [uploading,setUploading]=useState(false),[uploadText,setUploadText]=useState(''),[uploadProgress,setUploadProgress]=useState(0),[uploadTransfer,setUploadTransfer]=useState(null),[uploadSummary,setUploadSummary]=useState(null);
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[selected,setSelected]=useState(null);
   const [month,setMonth]=useState(new Date().getMonth()),[year,setYear]=useState(new Date().getFullYear()),[selectedDay,setSelectedDay]=useState(null);
   const [mobileNav,setMobileNav]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[previewUrl,setPreviewUrl]=useState(null);
-  const inputRef=useRef(null);
+  const inputRef=useRef(null),zipInputRef=useRef(null);
   const token=session?.access_token;
   useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('oriant-photos-theme',theme)}catch{}},[theme]);
   useEffect(()=>{try{const saved=localStorage.getItem('oriant-photos-session');if(saved){const parsed=JSON.parse(saved);if(parsed?.access_token)setSession(parsed);}}catch{}setAuthLoading(false);},[]);
@@ -136,7 +136,7 @@ export default function App() {
     if(!token){setItems([]);setStats(null);return;}
     setLoading(true);setError('');
     try {
-      const params={view,limit:100,q:query};
+      const params={view,limit:1000,q:query};
       if(type!=='all'&&view==='all')params.type=type;
       const [list,summary]=await Promise.all([api('',{},'GET',params),api('stats',{},'POST')]);
       setItems(list.items||[]);setStats(summary);
@@ -162,20 +162,23 @@ export default function App() {
 
   async function uploadFiles(fileList){
     const files=Array.from(fileList||[]);if(!files.length||!token)return;
-    setView('uploads');setUploadSummary(null);setUploading(true);setUploadProgress(0);setUploadTransfer(null);setError('');
+    setActiveTab('upload');setUploadSummary(null);setUploading(true);setUploadProgress(0);setError('');
+    const totalBytes=files.reduce((sum,file)=>sum+(Number(file.size)||0),0);let transferredBytes=0;
+    setUploadTransfer({loaded:0,total:totalBytes});
     let done=0,failed=0,skipped=0,ignored=0,processed=0;
     for(const file of files){
-      let mediaId=null;
+      let mediaId=null,fileTransferred=0;
+      const reportTransfer=(loaded,total)=>{fileTransferred=total>0?Math.min(file.size,loaded/total*file.size):Math.min(file.size,loaded);setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes+fileTransferred),total:totalBytes});};
       try{
         if(file.size>5*1024**3)throw new Error(file.name+': файл больше 5 ГБ.');
         if(file.name.toLowerCase().endsWith('.zip')){
           if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
           setUploadText('Отправка архива на сервер: '+file.name);
           const archiveForm=new FormData();archiveForm.append('file',file,file.name);
-          const archiveResponse=await uploadWithProgress(WORKER_URL+'/upload-archive',archiveForm,token,(loaded,total)=>setUploadTransfer({loaded,total}));
+          const archiveResponse=await uploadWithProgress(WORKER_URL+'/upload-archive',archiveForm,token,reportTransfer);
           const archiveResult=await archiveResponse.json().catch(()=>({}));
           if(!archiveResponse.ok)throw new Error(archiveResult.error||'Не удалось передать ZIP-архив воркеру.');
-          setUploadTransfer(null);setUploadText('Архив принят. Отдельный воркер распаковывает: '+file.name);
+          setUploadText('Архив загружен. Отдельный воркер распаковывает: '+file.name);
           let jobStatus=null;
           for(let attempt=0;attempt<360;attempt++){
             await new Promise(resolve=>setTimeout(resolve,2000));
@@ -188,7 +191,7 @@ export default function App() {
           }
           if(!jobStatus)throw new Error('Архив принят сервером и продолжает обрабатываться. Его можно проверить позже в библиотеке.');
           done+=Number(jobStatus.result?.uploaded||0);skipped+=Number(jobStatus.result?.skipped||0);failed+=Number(jobStatus.result?.failed||0);ignored+=Number(jobStatus.result?.ignored||0);
-          processed++;setUploadProgress(Math.round(processed/files.length*100));continue;
+          transferredBytes+=fileTransferred;processed++;setUploadProgress(Math.round(processed/files.length*100));setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});continue;
         }
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
         setUploadText('Подготовка: '+file.name);
@@ -198,9 +201,9 @@ export default function App() {
         Object.entries({file_name:file.name,mime_type:file.type,size:String(file.size),capture_at:meta.captureAt,width:meta.width||'',height:meta.height||'',duration:meta.duration||'',camera_make:meta.cameraMake||'',camera_model:meta.cameraModel||''}).forEach(([k,v])=>form.append(k,String(v)));
         form.append('file',file,file.name);
         setUploadText('Загрузка: '+file.name);
-        const response=await uploadWithProgress(WORKER_URL+'/upload',form,token,(loaded,total)=>setUploadTransfer({loaded,total}));
+        const response=await uploadWithProgress(WORKER_URL+'/upload',form,token,reportTransfer);
         const created=await response.json().catch(()=>({}));
-        if(response.status===409){skipped++;processed++;setUploadProgress(Math.round((processed/files.length)*100));continue;}
+        if(response.status===409){skipped++;transferredBytes+=fileTransferred;processed++;setUploadProgress(Math.round((processed/files.length)*100));setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});continue;}
         if(!response.ok)throw new Error(created.error||'Не удалось передать файл в хранилище.');
         mediaId=created.mediaId;
         setUploadText('Создание миниатюры: '+file.name);
@@ -219,10 +222,12 @@ export default function App() {
         } catch(thumbError) { console.warn('Thumbnail generation skipped:',thumbError); }
         done++;
       }catch(e){if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}failed++;setError(e.message||'Ошибка загрузки.');}
+      transferredBytes+=fileTransferred;
       processed++;
       setUploadProgress(Math.round((processed/files.length)*100));
+      setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});
     }
-    setUploading(false);setUploadText('');setUploadTransfer(null);setUploadSummary({done,skipped,failed,ignored,total:files.length});
+    setUploading(false);setUploadText('');setUploadSummary({done,skipped,failed,ignored,total:files.length});
     if(done||skipped||failed||ignored)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(ignored?' · неподдерживаемых: '+ignored:'')+(failed?' · ошибок: '+failed:''));
     await load();
   }
@@ -270,49 +275,42 @@ export default function App() {
     return groups;
   },[visibleItems]);
   const changeMonth=(delta)=>{const d=new Date(year,month+delta,1);setMonth(d.getMonth());setYear(d.getFullYear());setSelectedDay(null);};
-  const pageTitle=view==='uploads'?'Загрузки':view==='trash'?'Недавно удалённые':view==='favorites'?'Избранное':view==='calendar'?'По датам':type==='image'?'Фотографии':type==='video'?'Видео':'Все файлы';
+  const pageTitle=view==='trash'?'Корзина':view==='favorites'?'Избранное':type==='image'?'Фотографии':type==='video'?'Видео':'Все файлы';
+  const storageCapacity=(stats?.storages||[]).reduce((sum,s)=>sum+Number(s.capacity_bytes||0),0);
+  const storageRemaining=(stats?.storages||[]).reduce((sum,s)=>sum+Number(s.remaining_bytes||0),0);
+  const transferPercent=uploadTransfer?.total?Math.min(100,Math.round(uploadTransfer.loaded/uploadTransfer.total*100)):uploadProgress;
+  const transferRemaining=Math.max(0,Number(uploadTransfer?.total||0)-Number(uploadTransfer?.loaded||0));
 
   if(authLoading)return <div className="loading-screen"><Aperture/><span>Загружаем Oriant Photos…</span></div>;
   if(!session)return <div className="auth-page"><div className="auth-card"><a className="brand" href="/"><span className="brand-mark"><Aperture/></span><span>ORIANT <b>PHOTOS</b></span></a><div className="auth-hero"><span className="eyebrow"><span className="live-dot"/> ЛИЧНЫЙ ФОТОАРХИВ</span><h1>Ваши моменты.<br/><em>Всегда рядом.</em></h1><p>Фотографии и видео в одном месте, аккуратно разложенные по датам съёмки.</p></div><form className="login-form" onSubmit={signIn}><label htmlFor="password">Пароль доступа</label><input id="password" type="password" autoComplete="current-password" required placeholder="Введите пароль" value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary-button" type="submit">Войти <ArrowUpRight size={17}/></button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}<small>Закрытый личный фотоархив. Доступ только по паролю.</small></form><div className="auth-foot"><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная тема':'Светлая тема'}</button><span>Ваш архив остаётся личным</span></div></div></div>
 
-  return <div className="app-shell">
-    <aside className={'sidebar '+(mobileNav?'mobile-open':'')}>
-      <a className="brand" href="#"><span className="brand-mark"><Aperture size={21}/></span><span>ORIANT <b>PHOTOS</b></span></a>
-      <div className="side-label">БИБЛИОТЕКА</div>
-      <nav className="nav-list">
-        <button className={view==='all'&&type==='all'?'nav-item active':'nav-item'} onClick={()=>{setView('all');setType('all');setSelectedDay(null);setMobileNav(false)}}><Images size={18}/> Все файлы</button>
-        <button className={view==='all'&&type==='image'?'nav-item active':'nav-item'} onClick={()=>{setView('all');setType('image');setSelectedDay(null);setMobileNav(false)}}><Aperture size={18}/> Фотографии</button>
-        <button className={view==='all'&&type==='video'?'nav-item active':'nav-item'} onClick={()=>{setView('all');setType('video');setSelectedDay(null);setMobileNav(false)}}><Video size={18}/> Видео</button>
-        <button className={view==='calendar'?'nav-item active':'nav-item'} onClick={()=>{setView('calendar');setType('all');setMobileNav(false)}}><CalendarDays size={18}/> По датам</button>
-        <button className={view==='favorites'?'nav-item active':'nav-item'} onClick={()=>{setView('favorites');setType('all');setSelectedDay(null);setMobileNav(false)}}><Heart size={18}/> Избранное</button>
-        <button className={view==='trash'?'nav-item active':'nav-item'} onClick={()=>{setView('trash');setType('all');setSelectedDay(null);setMobileNav(false)}}><Trash2 size={18}/> Корзина</button>
-        <button className={view==='uploads'?'nav-item active':'nav-item'} onClick={()=>{setView('uploads');setMobileNav(false)}}><CloudUpload size={18}/> Загрузки {uploading&&<span className="nav-live-dot"/>}</button>
-      </nav>
-      <div className="sidebar-bottom">
-        <div className="storage-card"><div className="storage-card-head"><HardDrive size={17}/><span>Хранилище</span></div><div className="storage-caption">{stats?.totals?.total_files||0} файлов · {formatBytes(stats?.totals?.total_bytes||0)}</div>{(stats?.storages||[]).map((s,i)=><div className="storage-line" key={s.name}><div><span>{s.name}</span><b>{formatBytes(s.used_bytes)}</b></div><div className="storage-track"><i style={{width:Math.min(100,Number(s.used_bytes||0)/1024**3*100)+'%'}}/></div></div>)}</div>
-        <button className="nav-item" onClick={()=>setSettingsOpen(true)}><Settings size={18}/> Настройки</button>
-        <div className="profile"><div className="avatar">{(session.user.email||'O')[0].toUpperCase()}</div><div><b>{session.user.email||'Oriant'}</b><span>Личный архив</span></div><button title="Выйти" onClick={signOut}><LogOut size={16}/></button></div>
-      </div>
-    </aside>
-    <main className="main">
-      <header className="topbar"><div className="top-left"><button className="mobile-menu" onClick={()=>setMobileNav(!mobileNav)}><Menu size={19}/></button><div className="breadcrumb">Моя библиотека <span>/</span> {pageTitle}</div></div><div className="top-actions"><label className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Поиск по архиву"/></label><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')} title="Переключить тему">{theme==='light'?<Moon size={17}/>:<Sun size={17}/>}</button><button className="upload-top" onClick={()=>inputRef.current?.click()} disabled={uploading}><Upload size={17}/> Загрузить</button></div></header>
-      {view!=='uploads'&&<section className="welcome"><div><div className="eyebrow"><span className="live-dot"/> ВАШ ЛИЧНЫЙ АРХИВ</div><h1>Воспоминания,<br/><em>собранные вместе.</em></h1><p>Фотографии и видео в одном месте. Найдите любой момент по дате съёмки.</p></div><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-core"><Aperture size={45}/></div><div className="art-dot dot-one"/><div className="art-dot dot-two"/></div></section>
-      {error&&<div className="alert-error"><AlertCircle size={17}/><span>{error}</span><button onClick={()=>setError('')}><X size={16}/></button></div>}
-      {notice&&<div className="alert-success"><Check size={17}/>{notice}</div>}
-      {view==='uploads'&&<section className="uploads-page"><div className="section-heading"><div><h2>Загрузки</h2><p>Передача файлов и распаковка ZIP-архивов</p></div><CloudUpload size={21}/></div><div className="upload-workspace">{uploading?<><div className="upload-workspace-icon"><LoaderCircle className="spin" size={25}/></div><div className="upload-workspace-title"><h3>Загрузка выполняется</h3><span>{uploadText||'Подготовка файлов…'}</span></div><div className="upload-progress upload-progress-large"><div className="progress-copy"><span>{uploadTransfer?.total?'Передача данных на сервер':'Текущий этап'}</span><b>{uploadTransfer?.total?Math.round(uploadTransfer.loaded/uploadTransfer.total*100)+'%':uploadProgress+'%'}</b></div><div className="progress-track"><i className={!uploadTransfer?.total?'indeterminate':''} style={{width:(uploadTransfer?.total?Math.round(uploadTransfer.loaded/uploadTransfer.total*100):uploadProgress)+'%'}}/></div>{uploadTransfer?.total>0&&<div className="progress-bytes">{formatBytes(uploadTransfer.loaded)} из {formatBytes(uploadTransfer.total)} загружено</div>}</div><div className="upload-stage-note"><span className="live-dot"/> Не закрывайте страницу до завершения обработки.</div></>:uploadSummary?<><div className="upload-workspace-icon completed"><Check size={25}/></div><div className="upload-workspace-title"><h3>Последняя загрузка завершена</h3><span>Обработка выбранных файлов закончена.</span></div><div className="upload-results"><div><b>{uploadSummary.done}</b><span>Добавлено</span></div><div><b>{uploadSummary.skipped}</b><span>Дубликаты</span></div><div><b>{uploadSummary.failed}</b><span>Ошибки</span></div><div><b>{uploadSummary.ignored}</b><span>Пропущено</span></div></div><button className="primary-button" onClick={()=>inputRef.current?.click()}><CloudUpload size={17}/> Загрузить ещё</button></>:<><div className="upload-workspace-icon"><CloudUpload size={25}/></div><div className="upload-workspace-title"><h3>Пока нет активных загрузок</h3><span>Здесь будет отображаться ход передачи файлов и распаковки архивов.</span></div><button className="primary-button" onClick={()=>inputRef.current?.click()}><CloudUpload size={17}/> Выбрать файлы или ZIP</button></>}</div></section>}
-      {view!=='uploads'&&<section className="content-grid">
-        <div className="main-column">
-          <div className="section-heading"><div><h2>{pageTitle}</h2><p>{items.length} {items.length===1?'элемент':items.length<5?'элемента':'элементов'} в выбранном разделе</p></div><div className="heading-actions"><button className="icon-button" onClick={refresh} title="Обновить"><RefreshCw size={16}/></button><button className="filter-button" onClick={()=>setSelectedDay(null)}>{selectedDay?'Сбросить дату':'Все даты'}</button></div></div>
-          {view==='calendar'&&<div className="calendar-wide"><div className="month-switch"><button onClick={()=>changeMonth(-1)}><ChevronLeft size={17}/></button><b>{MONTHS[month]} {year}</b><button onClick={()=>changeMonth(1)}><ChevronRight size={17}/></button></div><div className="calendar-grid">{DAYS.map(d=><span className="weekday" key={d}>{d}</span>)}{calendar.map((day,i)=>{const key=year+'-'+month+'-'+day;const has=day&&(counts[key]||0)>0;return <button key={i} disabled={!day} onClick={()=>setSelectedDay(day)} className={'day '+(!day?'blank':'')+(selectedDay===day?' picked':'')+(has?' has-items':'')}>{day||''}{has&&<i/>}</button>})}</div><div className="calendar-note"><span className="today-dot"/> Дни с точкой содержат файлы</div></div>}
-          {view!=='calendar'&&<div className="tabs"><button className={type==='all'?'tab selected':'tab'} onClick={()=>setType('all')}>Все файлы</button><button className={type==='image'?'tab selected':'tab'} onClick={()=>setType('image')}>Фотографии</button><button className={type==='video'?'tab selected':'tab'} onClick={()=>setType('video')}>Видео</button></div>}
-          {loading?<div className="gallery-empty"><LoaderCircle className="spin" size={27}/><p>Загружаем библиотеку…</p></div>:visibleItems.length===0?<div className="gallery-empty"><div className="empty-icon"><ImagePlus size={27}/><span><Film size={15}/></span></div><h3>{view==='trash'?'Корзина пуста':query?'Ничего не найдено':'Здесь появятся ваши воспоминания'}</h3><p>{view==='trash'?'Удалённые файлы будут храниться здесь, пока вы не удалите их навсегда.':'Загрузите фотографии, видео или ZIP-архив — воркер распакует его автоматически.'}</p>{view==='all'&&<button className="primary-button" onClick={()=>inputRef.current?.click()}><CloudUpload size={17}/> Выбрать файлы или ZIP</button>}</div>:<div className="date-groups">{groupedItems.map(group=><section className="date-group" key={group.key}><div className="date-group-heading"><h3>{group.title}</h3><span>{group.items.length} {group.items.length===1?'файл':group.items.length<5?'файла':'файлов'}</span></div><div className="media-grid">{group.items.map(item=><article className="media-card" key={item.id}><button className="media-preview" onClick={()=>setSelected(item)}>{item.thumbnail_url?<img src={item.thumbnail_url} loading="lazy" alt={item.original_name}/>:<div className="thumb-fallback">{item.media_type==='video'?<Video/>:<Images/>}</div>}{item.media_type==='video'&&<span className="video-chip"><Film size={12}/>{item.duration_seconds?Math.floor(item.duration_seconds/60)+':'+String(Math.floor(item.duration_seconds%60)).padStart(2,'0'):'Видео'}</span>}</button><div className="media-info"><div><b title={item.original_name}>{item.original_name}</b><span>{dateLabel(item.capture_at||item.created_at)} · {formatBytes(item.file_size_bytes)}</span></div><button className={'favorite-button '+(item.is_favorite?'favorited':'')} onClick={()=>action('favorite',item,!item.is_favorite)} title="Избранное"><Heart size={16} fill={item.is_favorite?'currentColor':'none'}/></button></div>{view==='trash'&&<div className="trash-actions"><button onClick={()=>action('restore',item)}><RotateCcw size={14}/> Восстановить</button><button onClick={()=>action('delete-permanently',item)}><Trash2 size={14}/> Удалить навсегда</button></div>}</article>)}</div></section>)}</div>}
-        </div>
-        <aside className="calendar-panel"><div className="calendar-head"><div><h2>Календарь</h2><p>Навигация по датам съёмки</p></div><CalendarDays size={19}/></div><div className="month-switch"><button onClick={()=>changeMonth(-1)}><ChevronLeft size={17}/></button><b>{MONTHS[month]} {year}</b><button onClick={()=>changeMonth(1)}><ChevronRight size={17}/></button></div><div className="calendar-grid">{DAYS.map(d=><span className="weekday" key={d}>{d}</span>)}{calendar.map((day,i)=>{const key=year+'-'+month+'-'+day;const has=day&&(counts[key]||0)>0;return <button key={i} disabled={!day} onClick={()=>{setView('calendar');setSelectedDay(day)}} className={'day '+(!day?'blank':'')+(selectedDay===day?' picked':'')+(has?' has-items':'')}>{day||''}{has&&<i/>}</button>})}</div><div className="calendar-note"><span className="today-dot"/> Дни с загруженными файлами</div><div className="calendar-divider"/><div className="date-summary"><span>ВЫБРАННЫЙ ПЕРИОД</span><b>{selectedDay?selectedDay+' '+MONTHS[month]+' '+year:MONTHS[month]+' '+year}</b><small>{selectedDay?(counts[year+'-'+month+'-'+selectedDay]||0)+' файлов в этот день':'Выберите день, чтобы отфильтровать архив'}</small></div></aside>
-      </section>}
-      <footer>Oriant Photos <span>·</span> Ваши воспоминания остаются личными <span className="footer-right">{stats?.totals?.total_files||0} файлов · {formatBytes(stats?.totals?.total_bytes||0)}</span></footer>
-    </main>
-    <input ref={inputRef} type="file" multiple accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
+  return <main className="photo-shell">
+    <header className="photo-topbar">
+      <a className="photo-brand" href="#"><span className="photo-brand-mark"><Aperture size={20}/></span><span>ORIANT <b>PHOTOS</b></span></a>
+      <div className="photo-top-actions"><label className="photo-search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Поиск по архиву"/></label><button className="photo-icon-btn" onClick={()=>setTheme(theme==='light'?'dark':'light')} title="Сменить тему">{theme==='light'?<Moon size={17}/>:<Sun size={17}/>}</button><button className="photo-icon-btn" onClick={signOut} title="Выйти"><LogOut size={17}/></button></div>
+    </header>
+    <section className="photo-hero"><div className="photo-kicker"><span className="photo-status-dot"/> ЛИЧНОЕ ОБЛАЧНОЕ ХРАНИЛИЩЕ</div><h1>Твои моменты.<br/><span>В одном месте.</span></h1><p>Фотографии и видео, собранные в личную библиотеку и отсортированные по дате съёмки.</p></section>
+    <nav className="photo-section-nav" role="tablist" aria-label="Разделы Oriant Photos">
+      <button role="tab" aria-selected={activeTab==='library'} className={activeTab==='library'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('library')}><Images size={17}/>Медиатека<span>{stats?.totals?.total_files||0}</span></button>
+      <button role="tab" aria-selected={activeTab==='upload'} className={activeTab==='upload'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('upload')}><CloudUpload size={17}/>Загрузить{uploading&&<i className="photo-tab-live"/>}</button>
+    </nav>
+    {error&&<div className="photo-alert"><AlertCircle size={16}/><span>{error}</span><button onClick={()=>setError('')}><X size={15}/></button></div>}
+    {notice&&<div className="photo-notice"><Check size={16}/>{notice}</div>}
+    {activeTab==='library'&&<section className="photo-panel tab-panel">
+      <div className="photo-panel-heading"><div><div className="photo-step">01 / ТВОЯ БИБЛИОТЕКА</div><h2>{view==='trash'?'Корзина':view==='favorites'?'Избранное':'Все воспоминания'}</h2><p>{items.length} файлов · сначала новые, затем старые</p></div><button className="photo-refresh" onClick={refresh} title="Обновить"><RefreshCw size={16}/></button></div>
+      <div className="photo-storage-summary"><div className="photo-storage-main"><div className="photo-storage-icon"><HardDrive size={19}/></div><div><span>СВОБОДНО В ОБОИХ ХРАНИЛИЩАХ</span><strong>{formatBytes(storageRemaining)}</strong><small>из {formatBytes(storageCapacity)} общего лимита</small></div></div><div className="photo-storage-breakdown">{(stats?.storages||[]).map((s,i)=><div className="photo-bucket" key={s.name}><div><span>{s.name}</span><b>{formatBytes(s.remaining_bytes)} свободно</b></div><div className="photo-bucket-track"><i style={{width:(Number(s.capacity_bytes)>0?Math.min(100,Number(s.used_bytes)/Number(s.capacity_bytes)*100):0)+'%'}}/></div></div>)}</div></div>
+      <div className="photo-library-toolbar"><div className="photo-filter-tabs"><button className={view==='all'?'active':''} onClick={()=>{setView('all');setType('all');setSelectedDay(null)}}>Все файлы</button><button className={view==='favorites'?'active':''} onClick={()=>{setView('favorites');setType('all');setSelectedDay(null)}}><Heart size={14}/> Избранное</button><button className={view==='trash'?'active':''} onClick={()=>{setView('trash');setType('all');setSelectedDay(null)}}><Trash2 size={14}/> Корзина</button></div><div className="photo-type-filter"><button className={type==='all'?'active':''} onClick={()=>setType('all')}>Все</button><button className={type==='image'?'active':''} onClick={()=>setType('image')}>Фото</button><button className={type==='video'?'active':''} onClick={()=>setType('video')}>Видео</button></div></div>
+      {loading?<div className="photo-empty"><LoaderCircle className="spin" size={25}/><p>Загружаем медиатеку…</p></div>:visibleItems.length===0?<div className="photo-empty"><div className="photo-empty-icon"><ImagePlus size={25}/></div><h3>{view==='trash'?'Корзина пуста':query?'Ничего не найдено':'Здесь пока нет файлов'}</h3><p>{view==='trash'?'Удалённые файлы появятся здесь.':'Перейди во вкладку «Загрузить», чтобы добавить фотографии, видео или ZIP-архив.'}</p><button className="photo-primary-btn" onClick={()=>setActiveTab('upload')}><CloudUpload size={16}/> Перейти к загрузке</button></div>:<div className="photo-date-groups">{groupedItems.map(group=><section className="photo-date-group" key={group.key}><div className="photo-date-heading"><h3>{group.title}</h3><span>{group.items.length} {group.items.length===1?'файл':group.items.length<5?'файла':'файлов'}</span></div><div className="photo-media-grid">{group.items.map(item=><article className="photo-media-card" key={item.id}><button className="photo-media-preview" onClick={()=>setSelected(item)}>{item.thumbnail_url?<img src={item.thumbnail_url} loading="lazy" alt={item.original_name}/>:<div className="photo-thumb-fallback">{item.media_type==='video'?<Video/>:<Images/>}</div>}{item.media_type==='video'&&<span className="photo-video-chip"><Film size={12}/>{item.duration_seconds?Math.floor(item.duration_seconds/60)+':'+String(Math.floor(item.duration_seconds%60)).padStart(2,'0'):'Видео'}</span>}</button><div className="photo-media-info"><div><b title={item.original_name}>{item.original_name}</b><span>{formatBytes(item.file_size_bytes)}</span></div><button className={'photo-favorite '+(item.is_favorite?'favorited':'')} onClick={()=>action('favorite',item,!item.is_favorite)} title="Избранное"><Heart size={16} fill={item.is_favorite?'currentColor':'none'}/></button></div>{view==='trash'&&<div className="photo-trash-actions"><button onClick={()=>action('restore',item)}><RotateCcw size={13}/>Восстановить</button><button onClick={()=>action('delete-permanently',item)}><Trash2 size={13}/>Удалить навсегда</button></div>}</article>)}</div></section>)}</div>}
+    </section>}
+    {activeTab==='upload'&&<section className="photo-panel photo-upload-panel tab-panel">
+      <div className="photo-panel-heading"><div><div className="photo-step">02 / ДОБАВЛЕНИЕ ФАЙЛОВ</div><h2>Загрузить в архив</h2><p>Выбери отдельные фото и видео или целый ZIP-архив.</p></div><div className="photo-panel-heading-icon"><CloudUpload size={21}/></div></div>
+      {!uploading?<div className="photo-dropzone" onDragOver={e=>{e.preventDefault();e.currentTarget.classList.add('dragging')}} onDragLeave={e=>e.currentTarget.classList.remove('dragging')} onDrop={e=>{e.preventDefault();e.currentTarget.classList.remove('dragging');uploadFiles(e.dataTransfer.files)}}><div className="photo-drop-icon"><FolderOpen size={27}/></div><h3>Перетащи файлы сюда</h3><p>Можно выбрать сразу несколько фотографий и видео или один ZIP-архив. Архив автоматически распакуется на сервере.</p><div className="photo-picker-actions"><button className="photo-primary-btn" onClick={()=>inputRef.current?.click()}><Images size={16}/> Выбрать фото и видео</button><button className="photo-secondary-btn" onClick={()=>zipInputRef.current?.click()}><FileArchive size={16}/> Выбрать ZIP-архив</button></div><span className="photo-upload-hint">До 5 ГБ на один файл · повторные файлы будут пропущены</span></div>:<div className="photo-transfer-card"><div className="photo-transfer-head"><div className="photo-transfer-icon"><LoaderCircle className="spin" size={22}/></div><div><span>ИДЁТ ЗАГРУЗКА</span><h3>{uploadText||'Передача файлов на сервер'}</h3></div><strong>{transferPercent}%</strong></div><div className="photo-transfer-track"><i style={{width:transferPercent+'%'}}/></div><div className="photo-transfer-stats"><div><span>Загружено</span><b>{formatBytes(uploadTransfer?.loaded||0)}</b></div><div><span>Осталось</span><b>{formatBytes(transferRemaining)}</b></div><div><span>Общий объём</span><b>{formatBytes(uploadTransfer?.total||0)}</b></div></div><div className="photo-transfer-caption">{transferPercent}% от общего объёма выбранных файлов{uploadTransfer?.total>0&&transferRemaining===0?' · передача завершена, ожидаем обработку':''}</div><div className="photo-transfer-foot"><span className="photo-status-dot"/> Не закрывай страницу, пока идёт обработка.</div></div>}
+      {!uploading&&uploadSummary&&<div className="photo-upload-result"><div className="photo-result-icon"><Check size={21}/></div><div><h3>Последняя загрузка завершена</h3><p>Добавлено: {uploadSummary.done} · дубликаты: {uploadSummary.skipped} · ошибки: {uploadSummary.failed}{uploadSummary.ignored?' · пропущено: '+uploadSummary.ignored:''}</p></div></div>}
+      <div className="photo-upload-bottom"><span><HardDrive size={15}/> Свободно: <b>{formatBytes(storageRemaining)}</b></span><span>Файлы хранятся приватно</span></div>
+    </section>}
+    <footer className="photo-footer"><span>ORIANT PHOTOS</span><span>{stats?.totals?.total_files||0} файлов · {formatBytes(stats?.totals?.total_bytes||0)} занято</span></footer>
+    <input ref={inputRef} type="file" multiple accept="image/*,video/*" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
+    <input ref={zipInputRef} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
     {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="preview-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><b>{selected.original_name}</b><span>{dateLabel(selected.capture_at||selected.created_at)} · {formatBytes(selected.file_size_bytes)}</span></div><button className="icon-button" onClick={()=>setSelected(null)}><X/></button></div><div className="modal-media">{selected.media_type==='video'?<video controls autoPlay playsInline src={previewUrl||undefined}/>:<img src={previewUrl||selected.thumbnail_url||''} alt={selected.original_name}/>}</div><div className="modal-actions"><button className="secondary-button" onClick={()=>action('download',selected)}><Download size={16}/> Скачать оригинал</button><button className="secondary-button" onClick={()=>action('favorite',selected,!selected.is_favorite)}><Heart size={16}/> {selected.is_favorite?'Убрать из избранного':'В избранное'}</button><button className="danger-button" onClick={()=>action('trash',selected)}><Trash2 size={16}/> В корзину</button></div></div></div>}
-    {settingsOpen&&<div className="modal-backdrop" onClick={()=>setSettingsOpen(false)}><div className="settings-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><b>Настройки</b><button className="icon-button" onClick={()=>setSettingsOpen(false)}><X/></button></div><div className="settings-row"><div><b>Оформление</b><span>Выберите тему интерфейса</span></div><button className="secondary-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная':'Светлая'}</button></div><div className="settings-row"><div><b>Аккаунт</b><span>{session.user.email}</span></div><button className="secondary-button" onClick={signOut}><LogOut size={16}/> Выйти</button></div><div className="settings-row"><div><b>Хранилища</b><span>Photos 001 и Photos 002</span></div><HardDrive size={18}/></div></div></div>}
-  </div>;
+  </main>;
 }
