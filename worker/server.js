@@ -1,7 +1,8 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import Busboy from "busboy";
-import { Pool } from "pg";
+import pg from "pg";
+const { Pool } = pg;
 import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 
