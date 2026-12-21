@@ -33,6 +33,7 @@ async function ensureMetadataJobsTable(){
   updated_at timestamptz NOT NULL DEFAULT now()
  )`);
  await pool.query("CREATE INDEX IF NOT EXISTS metadata_jobs_pending_idx ON public.metadata_jobs(status,created_at)");
+ await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS metadata_jobs_media_id_uidx ON public.metadata_jobs(media_id)");
 }
 async function enqueueMetadataJob(ownerId,mediaId,node,key,fallbackAt){
  await pool.query("INSERT INTO public.metadata_jobs(id,owner_id,media_id,storage_node_id,object_key,fallback_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
