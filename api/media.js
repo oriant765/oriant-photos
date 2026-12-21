@@ -1,3 +1,4 @@
+import { verifyToken } from "./_auth.js";
 import pg from "pg";
 const { Pool } = pg;
 import {
@@ -18,15 +19,9 @@ const clients = new Map();
 const send = (res, status, data) => res.status(status).json(data);
 const safeName = (name) => String(name || "file").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 140) || "file";
 
-async function auth(req) {
-  const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-  if (!token || !process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY) return null;
-  const response = await fetch(process.env.SUPABASE_URL + "/auth/v1/user", {
-    headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: "Bearer " + token }
-  });
-  if (!response.ok) return null;
-  const user = await response.json();
-  return user?.id ? user : null;
+function auth(req) {
+ const token=String(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
+ return verifyToken(token,process.env.ORIANT_PHOTOS_PASSWORD);
 }
 
 function storageConfig(node) {
