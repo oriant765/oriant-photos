@@ -7,7 +7,8 @@ Private personal archive for photos and videos, organized by capture date.
 - Supabase Auth (email magic links)
 - Neon Postgres for private media metadata and upload jobs
 - Two private Hugging Face Storage Buckets for original media and thumbnails
-- Vercel serverless API for authenticated, short-lived S3 upload/download URLs
+- Railway streaming worker for authenticated large-file uploads
+- Vercel serverless API for authenticated metadata, signed previews and downloads
 - Railway project reserved for background processing; no production worker is connected yet
 
 ## Local development
@@ -17,7 +18,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set the variables in `.env.local` and in Vercel Project Settings. Never commit secrets.
+Set the variables in `.env.local`, Vercel Project Settings, and Railway service variables. Never commit secrets.
 
 ## Required Hugging Face S3 credentials
 For each account, create a Hugging Face write token scoped to its `oriant-photos` bucket, then open the token menu and choose **Generate S3 credentials**. Add the access key ID and secret to Vercel as:
@@ -32,7 +33,7 @@ In Supabase project `oriant`, open Authentication → URL Configuration and add 
 ## Current implementation
 - Email magic-link authentication
 - Theme switcher (light teal / dark) with persisted preference
-- Photo and video uploads using short-lived signed S3 PUT URLs
+- Photo and video uploads streamed through Railway directly to private Hugging Face buckets
 - EXIF capture-date extraction for photos; QuickTime/MP4 creation-date extraction with file-date fallback for videos
 - Browser-generated JPEG thumbnails
 - Metadata stored in Neon; originals and thumbnails stored in private HF buckets
