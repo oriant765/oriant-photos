@@ -140,3 +140,20 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .photo-shell .modal-backdrop{z-index:30}
 @media(max-width:850px){.photo-media-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.photo-shell{padding:0 23px}}
 @media(max-width:620px){.photo-shell{padding:0 14px}.photo-topbar{height:65px}.photo-brand{font-size:14px}.photo-brand-mark{width:31px;height:31px}.photo-top-actions{gap:6px}.photo-search{width:37px;padding:0 9px}.photo-search input{width:0}.photo-search:focus-within{width:145px}.photo-search:focus-within input{width:100%}.photo-hero{padding:46px 0 27px}.photo-hero h1{font-size:37px;letter-spacing:-1.9px}.photo-hero p{font-size:11px;padding:0 8px}.photo-section-nav{gap:6px}.photo-section-tab{min-height:45px;padding:9px 5px;font-size:10px;gap:6px}.photo-panel{padding:19px 14px;margin-top:13px}.photo-panel-heading h2{font-size:19px}.photo-storage-summary{grid-template-columns:1fr;gap:15px;padding:14px}.photo-storage-main strong{font-size:23px}.photo-library-toolbar{align-items:flex-start;flex-direction:column}.photo-filter-tabs{width:100%;justify-content:space-between}.photo-filter-tabs button{padding:0 8px;font-size:9px}.photo-type-filter{align-self:flex-end}.photo-media-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.photo-date-groups{gap:19px}.photo-dropzone{min-height:285px;padding:22px 13px}.photo-dropzone h3{font-size:14px}.photo-picker-actions{width:100%;flex-direction:column}.photo-picker-actions button{width:100%}.photo-transfer-card{padding:15px 12px}.photo-transfer-head h3{font-size:10px}.photo-transfer-head>strong{font-size:20px}.photo-transfer-stats{gap:6px}.photo-transfer-stats>div{padding:8px 6px}.photo-transfer-stats b{font-size:11px}.photo-transfer-stats span{font-size:8px}.photo-upload-bottom{font-size:9px}.photo-footer{font-size:8px}}
+
+/* Единый стиль экрана входа */
+.auth-page{background:radial-gradient(ellipse at 50% -18%,color-mix(in srgb,var(--teal) 14%,transparent),transparent 52%),var(--bg)}
+.auth-card{width:min(470px,100%);padding:29px;background:linear-gradient(145deg,var(--surface),var(--surface-2));border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow)}
+.auth-card .brand{font:800 17px Manrope,sans-serif;letter-spacing:-.4px;color:var(--ink)}
+.auth-card .brand b{color:var(--teal-dark)}
+.auth-hero{padding:24px 0 25px;border-top:1px solid var(--line)}
+.auth-hero h1{font:800 40px/1.08 Manrope,sans-serif;letter-spacing:-1.9px;color:var(--ink)}
+.auth-hero h1 em{color:var(--teal-dark)}
+.auth-hero p{font-size:12px;line-height:1.7}
+.login-form{gap:10px}
+.login-form label{font-size:11px;color:var(--ink)}
+.login-form input{height:46px;background:var(--surface-2);border-color:var(--line);font-size:12px}
+.login-form .primary-button{height:45px}
+.auth-foot{border-color:var(--line);font-size:10px}
+.auth-foot .theme-button{height:34px;border-color:var(--line);background:var(--surface);color:var(--muted)}
+@media(max-width:560px){.auth-card{padding:23px 19px}.auth-hero h1{font-size:35px}}
