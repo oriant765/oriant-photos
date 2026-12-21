@@ -46,7 +46,7 @@ async function processArchive(stream,user){
  for await (const entry of parser){
   if(entry.type!=="File"){entry.autodrain();continue;}
   entries++;
-  const rawPath=String(entry.path||"").replace(/\\\\/g,"/");
+  const rawPath=String(entry.path||"");
   const base=rawPath.split("/").filter(Boolean).pop()||"";
   const fileName=safeName(base),mimeType=mediaMime(fileName),size=Number(entry.vars?.uncompressedSize||0);
   if(!mimeType||!size){entry.autodrain();stats.ignored++;continue;}
@@ -162,12 +162,13 @@ async function handleUpload(req,res,user,purpose){
       if(!mimeType.startsWith("image/")&&!mimeType.startsWith("video/"))throw new Error("Unsupported media type");
       if(!sizeHeader||sizeHeader>5*1024**3)throw new Error("File size must be between 1 byte and 5 GB");
       const node=await chooseNode();const {client,bucket}=clientFor(node);
-      const mediaId=crypto.randomUUID();
+      let mediaId=crypto.randomUUID();
       const captureAt=fields.capture_at?new Date(fields.capture_at):null;
       const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
       const key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
       const reserved=await reserveMedia(user,fileName,mimeType,sizeHeader,node,key,{captureAt:validCapture,width:fields.width,height:fields.height,duration:fields.duration,cameraMake:fields.camera_make,cameraModel:fields.camera_model});
       if(!reserved){stream.resume();throw Object.assign(new Error("Файл с таким названием уже есть в архиве: "+fileName),{status:409});}
+      mediaId=reserved;
       try{
         const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
         await up.done();
