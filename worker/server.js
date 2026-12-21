@@ -88,9 +88,20 @@ async function processArchive(stream,user){
    const captureAt=modified instanceof Date&&!Number.isNaN(modified.getTime())?modified.toISOString():null;
    mediaId=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt});
    if(!mediaId){entry.autodrain();stats.skipped++;continue;}
+   const exifChunks=[];let exifBytes=0;
+   if(mimeType.startsWith("image/"))entry.on("data",chunk=>{
+    if(exifBytes>=32*1024*1024)return;
+    const part=chunk.subarray(0,Math.min(chunk.length,32*1024*1024-exifBytes));
+    if(part.length){exifChunks.push(Buffer.from(part));exifBytes+=part.length;}
+   });
    const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:entry,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
    await up.done();
-   await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
+   const imageMeta=mimeType.startsWith("image/")?await extractImageMetadata(exifChunks,captureAt?new Date(captureAt).getTime():null):null;
+   await pool.query(`UPDATE public.media_items SET capture_at=COALESCE($1,capture_at),
+    width=COALESCE($2,width),height=COALESCE($3,height),camera_make=COALESCE($4,camera_make),
+    camera_model=COALESCE($5,camera_model),status='ready',updated_at=now()
+    WHERE id=$6 AND owner_id=$7`,
+    [imageMeta?.captureAt||null,imageMeta?.width||null,imageMeta?.height||null,imageMeta?.cameraMake||null,imageMeta?.cameraModel||null,mediaId,user.id]);
    stats.uploaded++;
   }catch(error){
    entry.autodrain();
