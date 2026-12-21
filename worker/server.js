@@ -206,7 +206,8 @@ const server=http.createServer(async(req,res)=>{
   if(req.method!=="POST"||(url.pathname!=="/upload"&&url.pathname!=="/thumbnail"&&url.pathname!=="/upload-archive"))return json(res,404,{error:"Not found"});
   try{
     const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});
-    if(url.pathname==="/upload-archive")return handleArchive(req,res,user);\n    return handleUpload(req,res,user,url.pathname==="/thumbnail"?"thumbnail":"original");
+    if(url.pathname==="/upload-archive")return handleArchive(req,res,user);
+    return handleUpload(req,res,user,url.pathname==="/thumbnail"?"thumbnail":"original");
   }catch(error){console.error(error);return json(res,500,{error:error.message||"Internal error"});}
 });
 server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT));
