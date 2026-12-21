@@ -1,0 +1,247 @@
+import { Pool } from "pg";
+import {
+  S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+const pool = globalThis.__oriantPhotosPool || new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+  max: 3,
+  idleTimeoutMillis: 10000,
+  connectionTimeoutMillis: 10000
+});
+globalThis.__oriantPhotosPool = pool;
+const clients = new Map();
+
+const send = (res, status, data) => res.status(status).json(data);
+const safeName = (name) => String(name || "file").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 140) || "file";
+
+async function auth(req) {
+  const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (!token || !process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY) return null;
+  const response = await fetch(process.env.SUPABASE_URL + "/auth/v1/user", {
+    headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: "Bearer " + token }
+  });
+  if (!response.ok) return null;
+  const user = await response.json();
+  return user?.id ? user : null;
+}
+
+function storageConfig(node) {
+  const suffix = node.name === "Photos 001" ? "001" : "002";
+  const accessKeyId = process.env["HF_S3_ACCESS_KEY_" + suffix];
+  const secretAccessKey = process.env["HF_S3_SECRET_KEY_" + suffix];
+  if (!accessKeyId || !secretAccessKey) {
+    const error = new Error("Не настроены S3-ключи Hugging Face для " + node.name);
+    error.status = 503;
+    throw error;
+  }
+  const endpoint = "https://" + String(node.namespace).toLowerCase() + ".s3.hf.co";
+  const key = suffix + ":" + accessKeyId;
+  if (!clients.has(key)) clients.set(key, new S3Client({
+    region: "us-east-1",
+    endpoint,
+    forcePathStyle: true,
+    credentials: { accessKeyId, secretAccessKey },
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED"
+  }));
+  return { client: clients.get(key), bucket: node.bucket_name };
+}
+
+async function getNode(db, nodeId) {
+  const result = await db.query(
+    "SELECT id, name, namespace, bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",
+    [nodeId]
+  );
+  if (!result.rows[0]) throw Object.assign(new Error("Хранилище не найдено"), { status: 404 });
+  return result.rows[0];
+}
+
+export default async function handler(req, res) {
+  if (req.method === "OPTIONS") return res.status(204).end();
+  if (!["GET", "POST"].includes(req.method)) return send(res, 405, { error: "Method not allowed" });
+  try {
+    const user = await auth(req);
+    if (!user) return send(res, 401, { error: "Войдите в аккаунт, чтобы продолжить." });
+    const db = pool;
+    const action = String(req.query.action || req.body?.action || "");
+
+    if (req.method === "GET") {
+      const view = String(req.query.view || "all");
+      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 60));
+      const q = String(req.query.q || "").slice(0, 160);
+      const type = String(req.query.type || "");
+      const params = [user.id];
+      let where = "owner_id=$1";
+      if (view === "trash") where += " AND deleted_at IS NOT NULL";
+      else {
+        where += " AND deleted_at IS NULL";
+        if (view === "favorites") where += " AND is_favorite=true";
+        if (type === "image" || type === "video") { params.push(type); where += " AND media_type=$" + params.length; }
+      }
+      if (q) { params.push("%" + q.replace(/[\\%_]/g, "\\$&") + "%"); where += " AND original_name ILIKE $" + params.length; }
+      const result = await db.query(
+        `SELECT id, original_name, mime_type, media_type, file_size_bytes, capture_at, width, height, duration_seconds, camera_make, camera_model, is_favorite, deleted_at, thumbnail_key, storage_node_id, created_at
+         FROM public.media_items WHERE ${where}
+         ORDER BY COALESCE(capture_at, created_at) DESC LIMIT ${limit}`,
+        params
+      );
+      const items = await Promise.all(result.rows.map(async row => {
+        let thumbnailUrl = null;
+        if (row.thumbnail_key && row.storage_node_id) {
+          try {
+            const node = await getNode(db, row.storage_node_id);
+            const { client, bucket } = storageConfig(node);
+            thumbnailUrl = await getSignedUrl(client, new GetObjectCommand({
+              Bucket: bucket, Key: row.thumbnail_key, ResponseContentType: "image/jpeg"
+            }), { expiresIn: 900 });
+          } catch {}
+        }
+        return { ...row, thumbnail_url: thumbnailUrl };
+      }));
+      return send(res, 200, { items });
+    }
+
+    const body = req.body || {};
+    if (action === "upload-url") {
+      const fileName = safeName(body.fileName);
+      const size = Number(body.size);
+      const mimeType = String(body.mimeType || "application/octet-stream");
+      const purpose = body.purpose === "thumbnail" ? "thumbnail" : "original";
+      if (!Number.isFinite(size) || size <= 0 || size > 5 * 1024 ** 3) return send(res, 400, { error: "Размер файла должен быть от 1 байта до 5 ГБ." });
+      if (purpose === "thumbnail") {
+        const media = await db.query(
+          "SELECT id, owner_id, storage_node_id FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL",
+          [body.mediaId, user.id]
+        );
+        if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
+        const node = await getNode(db, media.rows[0].storage_node_id);
+        const { client, bucket } = storageConfig(node);
+        const key = "thumbnails/" + user.id + "/" + media.rows[0].id + ".jpg";
+        const command = new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: "image/jpeg", ContentLength: size });
+        const uploadUrl = await getSignedUrl(client, command, { expiresIn: 600 });
+        return send(res, 200, { uploadUrl, key, mediaId: media.rows[0].id, purpose });
+      }
+      const nodes = await db.query(
+        `SELECT n.id,n.name,n.namespace,n.bucket_name,COALESCE(SUM(m.file_size_bytes),0)::bigint AS used_bytes
+         FROM public.storage_nodes n
+         LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.deleted_at IS NULL
+         WHERE n.enabled=true GROUP BY n.id ORDER BY used_bytes ASC,n.priority ASC LIMIT 1`
+      );
+      const node = nodes.rows[0];
+      if (!node) return send(res, 503, { error: "Нет доступных хранилищ." });
+      const { client, bucket } = storageConfig(node);
+      const mediaId = crypto.randomUUID();
+      const captureAt = body.captureAt ? new Date(body.captureAt) : null;
+      const validCapture = captureAt && !Number.isNaN(captureAt.getTime()) ? captureAt.toISOString() : null;
+      const key = user.id + "/" + new Date().getUTCFullYear() + "/" + mediaId + "-" + fileName;
+      await db.query(
+        `INSERT INTO public.media_items
+         (id,owner_id,original_name,mime_type,media_type,file_size_bytes,storage_node_id,object_key,capture_at,width,height,duration_seconds,camera_make,camera_model,status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
+        [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : "other",size,node.id,key,validCapture,body.width || null,body.height || null,body.duration || null,body.cameraMake || null,body.cameraModel || null]
+      );
+      const uploadUrl = await getSignedUrl(client, new PutObjectCommand({
+        Bucket: bucket, Key: key, ContentType: mimeType, ContentLength: size,
+        Metadata: { owner: user.id, mediaid: mediaId }
+      }), { expiresIn: 900 });
+      return send(res, 200, { uploadUrl, mediaId, key, storage: node.name });
+    }
+
+    if (action === "upload-complete") {
+      if (body.purpose === "thumbnail") {
+        const media = await db.query(
+          "SELECT id,storage_node_id FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL",
+          [body.mediaId,user.id]
+        );
+        if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
+        const node = await getNode(db, media.rows[0].storage_node_id);
+        const { client, bucket } = storageConfig(node);
+        const key = "thumbnails/" + user.id + "/" + media.rows[0].id + ".jpg";
+        await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        await db.query("UPDATE public.media_items SET thumbnail_key=$1,updated_at=now() WHERE id=$2 AND owner_id=$3", [key,body.mediaId,user.id]);
+        return send(res, 200, { ok: true });
+      }
+      const media = await db.query(
+        "SELECT id,storage_node_id,object_key FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL",
+        [body.mediaId,user.id]
+      );
+      if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
+      const node = await getNode(db, media.rows[0].storage_node_id);
+      const { client, bucket } = storageConfig(node);
+      const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: media.rows[0].object_key }));
+      await db.query(
+        "UPDATE public.media_items SET status='ready',file_size_bytes=$1,updated_at=now() WHERE id=$2 AND owner_id=$3",
+        [head.ContentLength || 0,body.mediaId,user.id]
+      );
+      return send(res, 200, { ok: true });
+    }
+
+    if (action === "download") {
+      const media = await db.query(
+        "SELECT id,storage_node_id,object_key,original_name,mime_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL",
+        [body.mediaId,user.id]
+      );
+      if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
+      const row = media.rows[0], node = await getNode(db,row.storage_node_id);
+      const { client,bucket } = storageConfig(node);
+      const disposition = "attachment; filename*=UTF-8''" + encodeURIComponent(row.original_name);
+      const url = await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentDisposition:disposition,ResponseContentType:row.mime_type}),{expiresIn:900});
+      return send(res,200,{url});
+    }
+
+    if (action === "favorite") {
+      const result = await db.query(
+        "UPDATE public.media_items SET is_favorite=$1,updated_at=now() WHERE id=$2 AND owner_id=$3 AND deleted_at IS NULL RETURNING id,is_favorite",
+        [!!body.value,body.mediaId,user.id]
+      );
+      if (!result.rows[0]) return send(res,404,{error:"Файл не найден."});
+      return send(res,200,{ok:true,is_favorite:result.rows[0].is_favorite});
+    }
+
+    if (action === "trash" || action === "restore") {
+      const result = action === "trash"
+        ? await db.query("UPDATE public.media_items SET deleted_at=now(),updated_at=now() WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL RETURNING id",[body.mediaId,user.id])
+        : await db.query("UPDATE public.media_items SET deleted_at=NULL,updated_at=now() WHERE id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL RETURNING id",[body.mediaId,user.id]);
+      if (!result.rows[0]) return send(res,404,{error:"Файл не найден."});
+      return send(res,200,{ok:true});
+    }
+
+    if (action === "delete-permanently") {
+      const result = await db.query(
+        "SELECT id,storage_node_id,object_key,thumbnail_key FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL",
+        [body.mediaId,user.id]
+      );
+      const row=result.rows[0];
+      if (!row) return send(res,404,{error:"Файл не найден в корзине."});
+      const node=await getNode(db,row.storage_node_id);
+      const {client,bucket}=storageConfig(node);
+      await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.object_key}));
+      if (row.thumbnail_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.thumbnail_key}));
+      await db.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[body.mediaId,user.id]);
+      return send(res,200,{ok:true});
+    }
+
+    if (action === "stats") {
+      const result = await db.query(
+        `SELECT n.name,COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)::bigint AS used_bytes,
+         COUNT(m.id) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS file_count
+         FROM public.storage_nodes n LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.owner_id=$1
+         GROUP BY n.id ORDER BY n.priority`,
+        [user.id]
+      );
+      const totals = await db.query(
+        "SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='ready')::int AS total_files,COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)::bigint AS total_bytes FROM public.media_items WHERE owner_id=$1",
+        [user.id]
+      );
+      return send(res,200,{storages:result.rows,totals:totals.rows[0]});
+    }
+
+    return send(res,400,{error:"Неизвестное действие."});
+  } catch (error) {
+    console.error("Oriant Photos API:",error);
+    return send(res,error.status || 500,{error:error.status ? error.message : "Внутренняя ошибка сервера. Проверьте настройки API."});
+  }
+}
