@@ -10,6 +10,7 @@ import {
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
 const supabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
@@ -158,18 +159,27 @@ export default function App() {
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
         setUploadText('Подготовка: '+file.name);
         const meta=await readFileMetadata(file);
-        const created=await api('upload-url',{fileName:file.name,size:file.size,mimeType:file.type,captureAt:meta.captureAt,width:meta.width,height:meta.height,duration:meta.duration,cameraMake:meta.cameraMake,cameraModel:meta.cameraModel});
+        if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
+        const form=new FormData();
+        Object.entries({file_name:file.name,mime_type:file.type,size:String(file.size),capture_at:meta.captureAt,width:meta.width||'',height:meta.height||'',duration:meta.duration||'',camera_make:meta.cameraMake||'',camera_model:meta.cameraModel||''}).forEach(([k,v])=>form.append(k,String(v)));
+        form.append('file',file,file.name);
+        setUploadText('Загрузка: '+file.name);
+        const response=await fetch(WORKER_URL+'/upload',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
+        const created=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(created.error||'Не удалось передать файл в хранилище.');
         mediaId=created.mediaId;
-        setUploadText('Загрузка: '+file.name+' · '+created.storage);
-        const put=await fetch(created.uploadUrl,{method:'PUT',headers:{'Content-Type':file.type},body:file});
-        if(!put.ok)throw new Error('Не удалось передать файл в хранилище (HTTP '+put.status+').');
-        await api('upload-complete',{mediaId});
+        setUploadText('Создание миниатюры: '+file.name);
         try {
           const thumb=await makeThumbnail(file,file.type.startsWith('video/'));
           if(thumb){
-            const signed=await api('upload-url',{purpose:'thumbnail',mediaId,size:thumb.size,mimeType:'image/jpeg'});
-            const thumbPut=await fetch(signed.uploadUrl,{method:'PUT',headers:{'Content-Type':'image/jpeg'},body:thumb});
-            if(thumbPut.ok)await api('upload-complete',{purpose:'thumbnail',mediaId});
+            const thumbForm=new FormData();
+            thumbForm.append('media_id',mediaId);
+            thumbForm.append('file_name',file.name+'.jpg');
+            thumbForm.append('mime_type','image/jpeg');
+            thumbForm.append('size',String(thumb.size));
+            thumbForm.append('file',thumb,'thumbnail.jpg');
+            const thumbResponse=await fetch(WORKER_URL+'/thumbnail',{method:'POST',headers:{Authorization:'Bearer '+token},body:thumbForm});
+            if(!thumbResponse.ok)throw new Error('Не удалось сохранить миниатюру.');
           }
         } catch(thumbError) { console.warn('Thumbnail generation skipped:',thumbError); }
         done++;
