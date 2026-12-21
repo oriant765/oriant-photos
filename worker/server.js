@@ -6,7 +6,6 @@ const { Pool } = pg;
 import { S3Client, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import unzipper from "unzipper";
-import exifr from "exifr";
 
 const PORT=Number(process.env.PORT||3000);
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:4,idleTimeoutMillis:10000});
@@ -19,32 +18,25 @@ const mediaMime=(name)=>{
  const map={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp",mp4:"video/mp4",m4v:"video/x-m4v",mov:"video/quicktime",mkv:"video/x-matroska",avi:"video/x-msvideo",webm:"video/webm","3gp":"video/3gpp"};
  return map[ext]||null;
 };
-function imageCaptureDate(meta,fallback){
- const raw=meta?.DateTimeOriginal||meta?.CreateDate||meta?.MediaCreateDate||meta?.ModifyDate;
- if(raw instanceof Date&&!Number.isNaN(raw.getTime()))return raw.toISOString();
- if(typeof raw==="string"){
-  const m=raw.match(/(\\d{4})[:\\-](\\d{2})[:\\-](\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})/);
-  if(m)return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),Number(m[4]),Number(m[5]),Number(m[6])).toISOString();
-  const d=new Date(raw);if(!Number.isNaN(d.getTime()))return d.toISOString();
- }
- const d=new Date(Number(fallback)||Date.now());
- return Number.isNaN(d.getTime())?new Date().toISOString():d.toISOString();
+async function ensureMetadataJobsTable(){
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.metadata_jobs (
+  id uuid PRIMARY KEY,
+  owner_id uuid NOT NULL,
+  media_id uuid NOT NULL,
+  storage_node_id uuid NOT NULL,
+  object_key text NOT NULL,
+  fallback_at timestamptz,
+  status text NOT NULL DEFAULT 'pending',
+  attempts integer NOT NULL DEFAULT 0,
+  last_error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+ )`);
+ await pool.query("CREATE INDEX IF NOT EXISTS metadata_jobs_pending_idx ON public.metadata_jobs(status,created_at)");
 }
-async function extractImageMetadata(chunks,fallback){
- if(!chunks.length)return {captureAt:imageCaptureDate({},fallback),width:null,height:null,cameraMake:null,cameraModel:null};
- try{
-  const meta=await exifr.parse(Buffer.concat(chunks),{tiff:true,exif:true,xmp:true,iptc:false,icc:false})||{};
-  return {
-   captureAt:imageCaptureDate(meta,fallback),
-   width:meta.ImageWidth||meta.ExifImageWidth||null,
-   height:meta.ImageHeight||meta.ExifImageHeight||null,
-   cameraMake:meta.Make||null,
-   cameraModel:meta.Model||null
-  };
- }catch(error){
-  console.warn("EXIF parsing failed; using file date:",error?.message||error);
-  return {captureAt:imageCaptureDate({},fallback),width:null,height:null,cameraMake:null,cameraModel:null};
- }
+async function enqueueMetadataJob(ownerId,mediaId,node,key,fallbackAt){
+ await pool.query("INSERT INTO public.metadata_jobs(id,owner_id,media_id,storage_node_id,object_key,fallback_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
+ [crypto.randomUUID(),ownerId,mediaId,node.id,key,fallbackAt||null]);
 }
 async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
  const db=await pool.connect();
@@ -88,20 +80,10 @@ async function processArchive(stream,user){
    const captureAt=modified instanceof Date&&!Number.isNaN(modified.getTime())?modified.toISOString():null;
    mediaId=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt});
    if(!mediaId){entry.autodrain();stats.skipped++;continue;}
-   const exifChunks=[];let exifBytes=0;
-   if(mimeType.startsWith("image/"))entry.on("data",chunk=>{
-    if(exifBytes>=32*1024*1024)return;
-    const part=chunk.subarray(0,Math.min(chunk.length,32*1024*1024-exifBytes));
-    if(part.length){exifChunks.push(Buffer.from(part));exifBytes+=part.length;}
-   });
    const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:entry,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
    await up.done();
-   const imageMeta=mimeType.startsWith("image/")?await extractImageMetadata(exifChunks,captureAt?new Date(captureAt).getTime():null):null;
-   await pool.query(`UPDATE public.media_items SET capture_at=COALESCE($1,capture_at),
-    width=COALESCE($2,width),height=COALESCE($3,height),camera_make=COALESCE($4,camera_make),
-    camera_model=COALESCE($5,camera_model),status='ready',updated_at=now()
-    WHERE id=$6 AND owner_id=$7`,
-    [imageMeta?.captureAt||null,imageMeta?.width||null,imageMeta?.height||null,imageMeta?.cameraMake||null,imageMeta?.cameraModel||null,mediaId,user.id]);
+   if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,captureAt);
+   await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
    stats.uploaded++;
   }catch(error){
    entry.autodrain();
@@ -260,12 +242,6 @@ async function handleUpload(req,res,user,purpose){
     if(fieldName!=="file"){stream.resume();return;}
     uploadPromise=(async()=>{
       const mimeType=info.mimeType||fields.mime_type||"application/octet-stream";
-      const exifChunks=[];let exifBytes=0;
-      if(mimeType.startsWith("image/"))stream.on("data",chunk=>{
-        if(exifBytes>=32*1024*1024)return;
-        const part=chunk.subarray(0,Math.min(chunk.length,32*1024*1024-exifBytes));
-        if(part.length){exifChunks.push(Buffer.from(part));exifBytes+=part.length;}
-      });
       const fileName=safeName(fields.file_name||info.filename);
       const sizeHeader=Number(fields.size||0);
       if(purpose==="thumbnail"){
@@ -295,14 +271,9 @@ async function handleUpload(req,res,user,purpose){
       try{
         const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
         await up.done();
-        const imageMeta=mimeType.startsWith("image/")?await extractImageMetadata(exifChunks,fields.last_modified):null;
-        await pool.query(`UPDATE public.media_items SET
-          capture_at=COALESCE($1,capture_at),width=COALESCE($2,width),height=COALESCE($3,height),
-          camera_make=COALESCE($4,camera_make),camera_model=COALESCE($5,camera_model),
-          status='ready',updated_at=now()
-          WHERE id=$6 AND owner_id=$7`,
-          [imageMeta?.captureAt||null,imageMeta?.width||null,imageMeta?.height||null,imageMeta?.cameraMake||null,imageMeta?.cameraModel||null,mediaId,user.id]);
-        result={ok:true,mediaId,storage:node.name,metadataProcessed:!!imageMeta};
+        if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,fields.last_modified?new Date(Number(fields.last_modified)).toISOString():null);
+        await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
+        result={ok:true,mediaId,storage:node.name,metadataQueued:mimeType.startsWith("image/")};
       }catch(error){
         await client.send(new DeleteObjectCommand({Bucket:bucket,Key:key})).catch(()=>{});
         await pool.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
@@ -341,4 +312,4 @@ const server=http.createServer(async(req,res)=>{
   }catch(error){console.error(error);return json(res,500,{error:error.message||"Internal error"});}
 });
 if(process.env.ARCHIVE_WORKER_MODE==="true"){runArchiveWorker().catch(error=>{console.error(error);process.exit(1);});}
-else server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT));
+else ensureMetadataJobsTable().then(()=>server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT))).catch(error=>{console.error("Metadata queue table init failed",error);process.exit(1);});
