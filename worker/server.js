@@ -63,15 +63,14 @@ async function removeReserved(user,mediaId,node,key){
 async function processArchive(stream,user){
  const parser=stream.pipe(unzipper.Parse({forceStream:true}));
  const stats={uploaded:0,skipped:0,failed:0,ignored:0};
- let expanded=0,entries=0;
+ let expanded=0;
  for await (const entry of parser){
   if(entry.type!=="File"){entry.autodrain();continue;}
-  entries++;
   const rawPath=String(entry.path||"");
   const base=rawPath.split("/").filter(Boolean).pop()||"";
   const fileName=safeName(base),mimeType=mediaMime(fileName),size=Number(entry.vars?.uncompressedSize||0);
   if(!mimeType||!size){entry.autodrain();stats.ignored++;continue;}
-  if(entries>2000||size>5*1024**3||expanded+size>25*1024**3){entry.autodrain();stats.failed++;continue;}
+  if(size>5*1024**3){entry.autodrain();stats.failed++;continue;}
   expanded+=size;
   let mediaId=null,node=null,key=null;
   try{
@@ -113,11 +112,11 @@ async function ensureArchiveJobsTable(){
  await pool.query("CREATE INDEX IF NOT EXISTS archive_jobs_queue_idx ON public.archive_jobs(status,created_at)");
 }
 async function handleArchive(req,res,user){
- const busboy=Busboy({headers:req.headers,limits:{files:1,fileSize:5*1024**3,fields:5}});
+ const busboy=Busboy({headers:req.headers,limits:{files:1,fileSize:25*1024**3,fields:5}});
  let uploadPromise=null,uploadError=null,result=null;
  busboy.on("file",(fieldName,stream,info)=>{
   if(fieldName!=="file"){stream.resume();return;}
-  stream.on("limit",()=>{uploadError=Object.assign(new Error("ZIP-архив превышает лимит 5 ГБ."),{status:413});});
+  stream.on("limit",()=>{uploadError=Object.assign(new Error("ZIP-архив превышает лимит 25 ГБ."),{status:413});});
   uploadPromise=(async()=>{
    if(!String(info.filename||"").toLowerCase().endsWith(".zip")){stream.resume();throw Object.assign(new Error("Поддерживаются только ZIP-архивы."),{status:400});}
    await ensureArchiveJobsTable();
@@ -172,8 +171,8 @@ async function processArchiveJob(job){
   if(!object.Body)throw new Error("Archive object is empty");
   const stats=await processArchive(object.Body,{id:job.owner_id,email:"Oriant"});
   await pool.query("UPDATE public.archive_jobs SET status='completed',result=$1::jsonb,completed_at=now(),locked_at=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(stats),job.id]);
- }finally{
-  await client.send(new DeleteObjectCommand({Bucket:bucket,Key:job.object_key})).catch(()=>{});
+  // Keep the source archive until the entire extraction loop has completed and the job is marked completed.
+  await client.send(new DeleteObjectCommand({Bucket:bucket,Key:job.object_key})).catch(error=>console.error("Completed archive could not be deleted:",job.id,error?.message||error));
  }
 }
 async function runArchiveWorker(){
