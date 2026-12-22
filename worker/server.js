@@ -166,14 +166,12 @@ async function processArchiveJob(job){
  const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[job.storage_node_id]);
  const node=nodeResult.rows[0];if(!node)throw new Error("Archive storage bucket is no longer available");
  const {client,bucket}=clientFor(node);
- try{
   const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:job.object_key}));
   if(!object.Body)throw new Error("Archive object is empty");
   const stats=await processArchive(object.Body,{id:job.owner_id,email:"Oriant"});
   await pool.query("UPDATE public.archive_jobs SET status='completed',result=$1::jsonb,completed_at=now(),locked_at=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(stats),job.id]);
   // Keep the source archive until the entire extraction loop has completed and the job is marked completed.
   await client.send(new DeleteObjectCommand({Bucket:bucket,Key:job.object_key})).catch(error=>console.error("Completed archive could not be deleted:",job.id,error?.message||error));
- }
 }
 async function runArchiveWorker(){
  await ensureArchiveJobsTable();
