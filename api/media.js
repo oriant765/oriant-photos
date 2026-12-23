@@ -84,11 +84,13 @@ export default async function handler(req, res) {
          ORDER BY COALESCE(capture_at, created_at) DESC LIMIT ${limit}`,
         params
       );
+      const nodePromises = new Map();
       const items = await Promise.all(result.rows.map(async row => {
         let thumbnailUrl = null;
         if (row.thumbnail_key && row.storage_node_id) {
           try {
-            const node = await getNode(db, row.storage_node_id);
+            if (!nodePromises.has(row.storage_node_id)) nodePromises.set(row.storage_node_id, getNode(db,row.storage_node_id));
+            const node = await nodePromises.get(row.storage_node_id);
             const { client, bucket } = storageConfig(node);
             thumbnailUrl = await getSignedUrl(client, new GetObjectCommand({
               Bucket: bucket, Key: row.thumbnail_key, ResponseContentType: "image/jpeg"
