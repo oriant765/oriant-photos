@@ -157,3 +157,21 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .auth-foot{border-color:var(--line);font-size:10px}
 .auth-foot .theme-button{height:34px;border-color:var(--line);background:var(--surface);color:var(--muted)}
 @media(max-width:560px){.auth-card{padding:23px 19px}.auth-hero h1{font-size:35px}}
+
+/* Multi-selection and touch navigation */
+.photo-selection-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 15px;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:11px;color:var(--ink)}
+.photo-selection-toolbar>div,.photo-selection-toolbar>div:last-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.photo-selection-toolbar>div:first-child button{border:0;background:transparent;color:var(--muted);font-size:10px;text-decoration:underline}
+.photo-selection-toolbar button:not(:first-child){display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font-size:10px;font-weight:650}
+.photo-selection-toolbar .selection-danger{color:var(--danger)!important}
+.photo-media-card{position:relative;touch-action:pan-y}
+.photo-media-card.is-selected{outline:2px solid var(--teal);outline-offset:2px;border-radius:10px}
+.photo-select-toggle{position:absolute;z-index:3;top:8px;left:8px;width:27px;height:27px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.8);border-radius:8px;background:rgba(15,25,25,.45);color:white;opacity:0;transition:.15s}
+.photo-media-card:hover .photo-select-toggle,.photo-media-card.is-selected .photo-select-toggle{opacity:1}
+.photo-media-card.is-selected .photo-select-toggle{background:var(--teal);border-color:var(--teal)}
+.photo-storage-available-label{display:block;margin-top:8px;font-size:9px!important;letter-spacing:1px;color:var(--muted)!important;font-weight:800}
+.photo-storage-available{display:block;margin-top:1px;font:700 15px Manrope,sans-serif;color:var(--teal-dark)}
+.modal-nav-actions{display:flex;align-items:center;gap:4px}
+.modal-nav-actions .icon-button:disabled{opacity:.3}
+.modal-media{touch-action:pan-y}
+@media(max-width:620px){.photo-selection-toolbar{align-items:flex-start;flex-direction:column}.photo-selection-toolbar>div:last-child{width:100%}.photo-selection-toolbar>div:last-child button{flex:1;justify-content:center}.photo-select-toggle{opacity:1}}
