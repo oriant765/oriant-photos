@@ -92,7 +92,7 @@ export default async function handler(req, res) {
             const { client, bucket } = storageConfig(node);
             thumbnailUrl = await getSignedUrl(client, new GetObjectCommand({
               Bucket: bucket, Key: row.thumbnail_key, ResponseContentType: "image/jpeg"
-            }), { expiresIn: 900 });
+            }), { expiresIn: 3600 });
           } catch {}
         }
         return { ...row, thumbnail_url: thumbnailUrl };
@@ -101,6 +101,16 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
+    if (action === "check-duplicates") {
+      const names = Array.isArray(body.fileNames) ? [...new Set(body.fileNames.map(name => safeName(name).toLowerCase()))].slice(0,500) : [];
+      if (!names.length) return send(res,200,{duplicates:[]});
+      const result = await db.query(
+        "SELECT lower(original_name) AS name FROM public.media_items WHERE owner_id=$1 AND deleted_at IS NULL AND lower(original_name)=ANY($2::text[])",
+        [user.id,names]
+      );
+      return send(res,200,{duplicates:result.rows.map(row=>row.name)});
+    }
+
     if (action === "upload-url") {
       const fileName = safeName(body.fileName);
       const size = Number(body.size);
