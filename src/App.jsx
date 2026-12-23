@@ -365,7 +365,6 @@ export default function App() {
       <a className="photo-brand" href="#"><span className="photo-brand-mark"><Aperture size={20}/></span><span>ORIANT <b>PHOTOS</b></span></a>
       <div className="photo-top-actions"><label className="photo-search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Поиск по архиву"/></label><button className="photo-icon-btn" onClick={()=>setTheme(theme==='light'?'dark':'light')} title="Сменить тему">{theme==='light'?<Moon size={17}/>:<Sun size={17}/>}</button><button className="photo-icon-btn" onClick={signOut} title="Выйти"><LogOut size={17}/></button></div>
     </header>
-    <section className="photo-hero"><div className="photo-kicker"><span className="photo-status-dot"/> ЛИЧНОЕ ОБЛАЧНОЕ ХРАНИЛИЩЕ</div><h1>Твои моменты.<br/><span>В одном месте.</span></h1><p>Фотографии и видео, собранные в личную библиотеку и отсортированные по дате съёмки.</p></section>
     <nav className="photo-section-nav" role="tablist" aria-label="Разделы Oriant Photos">
       <button role="tab" aria-selected={activeTab==='library'} className={activeTab==='library'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('library')}><Images size={17}/>Медиатека<span>{stats?.totals?.total_files||0}</span></button>
       <button role="tab" aria-selected={activeTab==='upload'} className={activeTab==='upload'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('upload')}><CloudUpload size={17}/>Загрузить{uploading&&<i className="photo-tab-live"/>}</button>
