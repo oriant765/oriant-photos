@@ -209,6 +209,19 @@ export default async function handler(req, res) {
       return send(res,200,{url});
     }
 
+    if (action === "favorite" || action === "trash" || action === "bulk-favorite" || action === "bulk-trash") {
+      const ids = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(String))].slice(0,1000) : [String(body.mediaId || "")];
+      if (!ids.length || ids.some(id => !/^[0-9a-f-]{36}$/i.test(id))) return send(res,400,{error:"Некорректный список файлов."});
+      if (action === "bulk-favorite") {
+        const result = await db.query("UPDATE public.media_items SET is_favorite=true,updated_at=now() WHERE id=ANY($1::uuid[]) AND owner_id=$2 AND deleted_at IS NULL RETURNING id",[ids,user.id]);
+        return send(res,200,{ok:true,updated:result.rowCount});
+      }
+      if (action === "bulk-trash") {
+        const result = await db.query("UPDATE public.media_items SET deleted_at=now(),updated_at=now() WHERE id=ANY($1::uuid[]) AND owner_id=$2 AND deleted_at IS NULL RETURNING id",[ids,user.id]);
+        return send(res,200,{ok:true,updated:result.rowCount});
+      }
+    }
+
     if (action === "favorite") {
       const result = await db.query(
         "UPDATE public.media_items SET is_favorite=$1,updated_at=now() WHERE id=$2 AND owner_id=$3 AND deleted_at IS NULL RETURNING id,is_favorite",
