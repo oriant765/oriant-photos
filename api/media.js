@@ -221,6 +221,18 @@ export default async function handler(req, res) {
       return send(res,200,{url});
     }
 
+    if (action === "bulk-move-date") {
+      const ids = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(String))].slice(0,1000) : [];
+      const captureAt = new Date(body.captureAt);
+      if (!ids.length || ids.some(id => !/^[0-9a-f-]{36}$/i.test(id))) return send(res,400,{error:"Некорректный список файлов."});
+      if (!body.captureAt || Number.isNaN(captureAt.getTime())) return send(res,400,{error:"Укажи корректную дату."});
+      const result = await db.query(
+        "UPDATE public.media_items SET capture_at=$1,updated_at=now() WHERE id=ANY($2::uuid[]) AND owner_id=$3 AND deleted_at IS NULL RETURNING id",
+        [captureAt.toISOString(),ids,user.id]
+      );
+      return send(res,200,{ok:true,updated:result.rowCount});
+    }
+
     if (action === "favorite" || action === "trash" || action === "bulk-favorite" || action === "bulk-trash") {
       const ids = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(String))].slice(0,1000) : [String(body.mediaId || "")];
       if (!ids.length || ids.some(id => !/^[0-9a-f-]{36}$/i.test(id))) return send(res,400,{error:"Некорректный список файлов."});
