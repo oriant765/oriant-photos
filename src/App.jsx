@@ -3,7 +3,7 @@ import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Search, Upload,
   CloudUpload, HardDrive, Download, Sun, Moon, LogOut, LoaderCircle, X,
   ImagePlus, RefreshCw, Check, AlertCircle, Film, RotateCcw, ArrowUpRight,
-  FolderOpen, FileArchive
+  FolderOpen, FileArchive, ChevronLeft, ChevronRight, CheckSquare
 } from 'lucide-react';
 
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
@@ -121,7 +121,7 @@ async function makeThumbnail(file,isVideo) {
     if(isVideo) {
       url=URL.createObjectURL(file); video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='metadata';video.src=url;
       await new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=reject;});
-      try { video.currentTime=Math.min(1,Math.max(0,(video.duration||1)/4)); await new Promise(resolve=>{video.onseeked=resolve;setTimeout(resolve,1200);}); } catch {}
+      try { video.currentTime=Math.max(0,Math.min(5,Math.max(0,(video.duration||5)-0.15))); await new Promise(resolve=>{video.onseeked=resolve;setTimeout(resolve,1600);}); } catch {}
       source=video;
     } else { bitmap=await createImageBitmap(file);source=bitmap; }
     const sw=source.videoWidth||source.width,sh=source.videoHeight||source.height;
@@ -144,6 +144,8 @@ export default function App() {
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[selected,setSelected]=useState(null);
   const [month,setMonth]=useState(new Date().getMonth()),[year,setYear]=useState(new Date().getFullYear()),[selectedDay,setSelectedDay]=useState(null);
   const [mobileNav,setMobileNav]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[previewUrl,setPreviewUrl]=useState(null);
+  const [selectedIds,setSelectedIds]=useState([]);
+  const touchStartRef=useRef(null),suppressOpenRef=useRef(false),modalTouchRef=useRef(null);
   const inputRef=useRef(null),zipInputRef=useRef(null);
   const token=session?.access_token;
   useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('oriant-photos-theme',theme)}catch{}},[theme]);
@@ -260,6 +262,41 @@ export default function App() {
     await load();
   }
 
+  function toggleSelected(id){
+    setSelectedIds(current=>current.includes(id)?current.filter(x=>x!==id):[...current,id]);
+  }
+  async function bulkAction(name){
+    const ids=[...selectedIds];if(!ids.length)return;
+    try{
+      if(name==='download'){
+        for(const id of ids){
+          const item=items.find(x=>x.id===id);if(!item)continue;
+          const data=await api('download',{mediaId:id});
+          const a=document.createElement('a');a.href=data.url;a.download=item.original_name;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
+          await new Promise(resolve=>setTimeout(resolve,180));
+        }
+        notify('Подготовлено к скачиванию: '+ids.length+' файлов');
+      }else{
+        await api(name==='favorite'?'bulk-favorite':'bulk-trash',{mediaIds:ids});
+        notify(name==='favorite'?'Добавлено в избранное: '+ids.length:'Перемещено в корзину: '+ids.length);
+        setSelectedIds([]);
+        await load();
+      }
+    }catch(e){setError(e.message);}
+  }
+  const selectedIndex=selected?visibleItems.findIndex(item=>item.id===selected.id):-1;
+  function moveSelected(delta){
+    if(!visibleItems.length)return;
+    const next=(Math.max(0,selectedIndex)+delta+visibleItems.length)%visibleItems.length;
+    setSelected(visibleItems[next]);
+  }
+  function handleModalTouchStart(e){modalTouchRef.current={x:e.touches[0].clientX,y:e.touches[0].clientY};}
+  function handleModalTouchEnd(e){
+    if(!modalTouchRef.current)return;
+    const dx=e.changedTouches[0].clientX-modalTouchRef.current.x,dy=e.changedTouches[0].clientY-modalTouchRef.current.y;
+    modalTouchRef.current=null;
+    if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.25)moveSelected(dx<0?1:-1);
+  }
   async function action(name,item,value){
     try{
       if(name==='download'){
@@ -326,9 +363,10 @@ export default function App() {
     {notice&&<div className="photo-notice"><Check size={16}/>{notice}</div>}
     {activeTab==='library'&&<section className="photo-panel tab-panel">
       <div className="photo-panel-heading"><div><div className="photo-step">01 / ТВОЯ БИБЛИОТЕКА</div><h2>{view==='trash'?'Корзина':view==='favorites'?'Избранное':'Все воспоминания'}</h2><p>{items.length} файлов · сначала новые, затем старые</p></div><button className="photo-refresh" onClick={refresh} title="Обновить"><RefreshCw size={16}/></button></div>
-      <div className="photo-storage-summary"><div className="photo-storage-main"><div className="photo-storage-icon"><HardDrive size={19}/></div><div><span>СВОБОДНО В ОБОИХ ХРАНИЛИЩАХ</span><strong>{formatBytes(storageRemaining)}</strong><small>из {formatBytes(storageCapacity)} общего лимита</small></div></div><div className="photo-storage-breakdown">{(stats?.storages||[]).map((s,i)=><div className="photo-bucket" key={s.name}><div><span>{s.name}</span><b>{formatBytes(s.remaining_bytes)} свободно</b></div><div className="photo-bucket-track"><i style={{width:(Number(s.capacity_bytes)>0?Math.min(100,Number(s.used_bytes)/Number(s.capacity_bytes)*100):0)+'%'}}/></div></div>)}</div></div>
+      <div className="photo-storage-summary"><div className="photo-storage-main"><div className="photo-storage-icon"><HardDrive size={19}/></div><div><span>ЗАНЯТО В ХРАНИЛИЩЕ</span><strong>{formatBytes(stats?.totals?.total_bytes||0)}</strong><small>из {formatBytes(storageCapacity)} общего лимита</small><span className="photo-storage-available-label">ДОСТУПНО</span><b className="photo-storage-available">{formatBytes(storageRemaining)}</b></div></div><div className="photo-storage-breakdown">{(stats?.storages||[]).map((s,i)=><div className="photo-bucket" key={s.name}><div><span>{s.name}</span><b>{formatBytes(s.remaining_bytes)} свободно</b></div><div className="photo-bucket-track"><i style={{width:(Number(s.capacity_bytes)>0?Math.min(100,Number(s.used_bytes)/Number(s.capacity_bytes)*100):0)+'%'}}/></div></div>)}</div></div>
+      {selectedIds.length>0&&<div className="photo-selection-toolbar"><div><b>{selectedIds.length}</b> выбрано <button onClick={()=>setSelectedIds([])}>Снять выделение</button></div><div><button onClick={()=>bulkAction('download')}><Download size={15}/> Скачать</button><button onClick={()=>bulkAction('favorite')}><Heart size={15}/> В избранное</button><button className="selection-danger" onClick={()=>bulkAction('trash')}><Trash2 size={15}/> В корзину</button></div></div>}
       <div className="photo-library-toolbar"><div className="photo-filter-tabs"><button className={view==='all'?'active':''} onClick={()=>{setView('all');setType('all');setSelectedDay(null)}}>Все файлы</button><button className={view==='favorites'?'active':''} onClick={()=>{setView('favorites');setType('all');setSelectedDay(null)}}><Heart size={14}/> Избранное</button><button className={view==='trash'?'active':''} onClick={()=>{setView('trash');setType('all');setSelectedDay(null)}}><Trash2 size={14}/> Корзина</button></div><div className="photo-type-filter"><button className={type==='all'?'active':''} onClick={()=>setType('all')}>Все</button><button className={type==='image'?'active':''} onClick={()=>setType('image')}>Фото</button><button className={type==='video'?'active':''} onClick={()=>setType('video')}>Видео</button></div></div>
-      {loading?<div className="photo-empty"><LoaderCircle className="spin" size={25}/><p>Загружаем медиатеку…</p></div>:visibleItems.length===0?<div className="photo-empty"><div className="photo-empty-icon"><ImagePlus size={25}/></div><h3>{view==='trash'?'Корзина пуста':query?'Ничего не найдено':'Здесь пока нет файлов'}</h3><p>{view==='trash'?'Удалённые файлы появятся здесь.':'Перейди во вкладку «Загрузить», чтобы добавить фотографии, видео или ZIP-архив.'}</p><button className="photo-primary-btn" onClick={()=>setActiveTab('upload')}><CloudUpload size={16}/> Перейти к загрузке</button></div>:<div className="photo-date-groups">{groupedItems.map(group=><section className="photo-date-group" key={group.key}><div className="photo-date-heading"><h3>{group.title}</h3><span>{group.items.length} {group.items.length===1?'файл':group.items.length<5?'файла':'файлов'}</span></div><div className="photo-media-grid">{group.items.map(item=><article className="photo-media-card" key={item.id}><button className="photo-media-preview" onClick={()=>setSelected(item)}>{item.thumbnail_url?<img src={item.thumbnail_url} loading="lazy" alt={item.original_name}/>:<div className="photo-thumb-fallback">{item.media_type==='video'?<Video/>:<Images/>}</div>}{item.media_type==='video'&&<span className="photo-video-chip"><Film size={12}/>{item.duration_seconds?Math.floor(item.duration_seconds/60)+':'+String(Math.floor(item.duration_seconds%60)).padStart(2,'0'):'Видео'}</span>}</button><div className="photo-media-info"><div><b title={item.original_name}>{item.original_name}</b><span>{formatBytes(item.file_size_bytes)}</span></div><button className={'photo-favorite '+(item.is_favorite?'favorited':'')} onClick={()=>action('favorite',item,!item.is_favorite)} title="Избранное"><Heart size={16} fill={item.is_favorite?'currentColor':'none'}/></button></div>{view==='trash'&&<div className="photo-trash-actions"><button onClick={()=>action('restore',item)}><RotateCcw size={13}/>Восстановить</button><button onClick={()=>action('delete-permanently',item)}><Trash2 size={13}/>Удалить навсегда</button></div>}</article>)}</div></section>)}</div>}
+      {loading?<div className="photo-empty"><LoaderCircle className="spin" size={25}/><p>Загружаем медиатеку…</p></div>:visibleItems.length===0?<div className="photo-empty"><div className="photo-empty-icon"><ImagePlus size={25}/></div><h3>{view==='trash'?'Корзина пуста':query?'Ничего не найдено':'Здесь пока нет файлов'}</h3><p>{view==='trash'?'Удалённые файлы появятся здесь.':'Перейди во вкладку «Загрузить», чтобы добавить фотографии, видео или ZIP-архив.'}</p><button className="photo-primary-btn" onClick={()=>setActiveTab('upload')}><CloudUpload size={16}/> Перейти к загрузке</button></div>:<div className="photo-date-groups">{groupedItems.map(group=><section className="photo-date-group" key={group.key}><div className="photo-date-heading"><h3>{group.title}</h3><span>{group.items.length} {group.items.length===1?'файл':group.items.length<5?'файла':'файлов'}</span></div><div className="photo-media-grid">{group.items.map(item=><article className={'photo-media-card '+(selectedIds.includes(item.id)?'is-selected':'')} key={item.id} onTouchStart={e=>{touchStartRef.current={id:item.id,x:e.touches[0].clientX,y:e.touches[0].clientY};}} onTouchEnd={e=>{if(!touchStartRef.current||touchStartRef.current.id!==item.id)return;const dx=e.changedTouches[0].clientX-touchStartRef.current.x,dy=e.changedTouches[0].clientY-touchStartRef.current.y;touchStartRef.current=null;if(Math.abs(dx)>42&&Math.abs(dx)>Math.abs(dy)*1.2){suppressOpenRef.current=true;toggleSelected(item.id);setTimeout(()=>{suppressOpenRef.current=false;},350);}}}><button className="photo-select-toggle" aria-label="Выбрать файл" onClick={()=>toggleSelected(item.id)}><Check size={14}/></button><button className="photo-media-preview" onClick={()=>{if(suppressOpenRef.current)return;setSelected(item);}}>{item.thumbnail_url?<img src={item.thumbnail_url} loading="lazy" alt={item.original_name}/>:<div className="photo-thumb-fallback">{item.media_type==='video'?<Video/>:<Images/>}</div>}{item.media_type==='video'&&<span className="photo-video-chip"><Film size={12}/>{item.duration_seconds?Math.floor(item.duration_seconds/60)+':'+String(Math.floor(item.duration_seconds%60)).padStart(2,'0'):'Видео'}</span>}</button><div className="photo-media-info"><div><b title={item.original_name}>{item.original_name}</b><span>{formatBytes(item.file_size_bytes)}</span></div><button className={'photo-favorite '+(item.is_favorite?'favorited':'')} onClick={()=>action('favorite',item,!item.is_favorite)} title="Избранное"><Heart size={16} fill={item.is_favorite?'currentColor':'none'}/></button></div>{view==='trash'&&<div className="photo-trash-actions"><button onClick={()=>action('restore',item)}><RotateCcw size={13}/>Восстановить</button><button onClick={()=>action('delete-permanently',item)}><Trash2 size={13}/>Удалить навсегда</button></div>}</article>)}</div></section>)}</div>}
     </section>}
     {activeTab==='upload'&&<section className="photo-panel photo-upload-panel tab-panel">
       <div className="photo-panel-heading"><div><div className="photo-step">02 / ДОБАВЛЕНИЕ ФАЙЛОВ</div><h2>Загрузить в архив</h2><p>Выбери отдельные фото и видео или целый ZIP-архив.</p></div><div className="photo-panel-heading-icon"><CloudUpload size={21}/></div></div>
@@ -339,6 +377,6 @@ export default function App() {
     <footer className="photo-footer"><span>ORIANT PHOTOS</span><span>{stats?.totals?.total_files||0} файлов · {formatBytes(stats?.totals?.total_bytes||0)} занято</span></footer>
     <input ref={inputRef} type="file" multiple accept="image/*,video/*" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
     <input ref={zipInputRef} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
-    {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="preview-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><b>{selected.original_name}</b><span>{dateLabel(selected.capture_at||selected.created_at)} · {formatBytes(selected.file_size_bytes)}</span></div><button className="icon-button" onClick={()=>setSelected(null)}><X/></button></div><div className="modal-media">{selected.media_type==='video'?<video controls autoPlay playsInline src={previewUrl||undefined}/>:<img src={previewUrl||selected.thumbnail_url||''} alt={selected.original_name}/>}</div><div className="modal-actions"><button className="secondary-button" onClick={()=>action('download',selected)}><Download size={16}/> Скачать оригинал</button><button className="secondary-button" onClick={()=>action('favorite',selected,!selected.is_favorite)}><Heart size={16}/> {selected.is_favorite?'Убрать из избранного':'В избранное'}</button><button className="danger-button" onClick={()=>action('trash',selected)}><Trash2 size={16}/> В корзину</button></div></div></div>}
+    {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="preview-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><b>{selected.original_name}</b><span>{dateLabel(selected.capture_at||selected.created_at)} · {formatBytes(selected.file_size_bytes)} · {selectedIndex+1} / {visibleItems.length}</span></div><div className="modal-nav-actions"><button className="icon-button" onClick={()=>moveSelected(-1)} disabled={visibleItems.length<2} title="Предыдущее фото"><ChevronLeft/></button><button className="icon-button" onClick={()=>moveSelected(1)} disabled={visibleItems.length<2} title="Следующее фото"><ChevronRight/></button><button className="icon-button" onClick={()=>setSelected(null)}><X/></button></div></div><div className="modal-media" onTouchStart={handleModalTouchStart} onTouchEnd={handleModalTouchEnd}>{selected.media_type==='video'?<video controls autoPlay playsInline src={previewUrl||undefined}/>:<img src={previewUrl||selected.thumbnail_url||''} alt={selected.original_name}/>}</div><div className="modal-actions"><button className="secondary-button" onClick={()=>action('download',selected)}><Download size={16}/> Скачать оригинал</button><button className="secondary-button" onClick={()=>action('favorite',selected,!selected.is_favorite)}><Heart size={16}/> {selected.is_favorite?'Убрать из избранного':'В избранное'}</button><button className="danger-button" onClick={()=>action('trash',selected)}><Trash2 size={16}/> В корзину</button></div></div></div>}
   </main>;
 }
