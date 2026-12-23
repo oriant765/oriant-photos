@@ -16,7 +16,8 @@
     "lucide-react": "0.468.0",
     "pg": "8.13.1",
     "react": "19.0.0",
-    "react-dom": "19.0.0"
+    "react-dom": "19.0.0",
+    "fflate": "0.8.2"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "4.3.4",
