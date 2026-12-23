@@ -284,12 +284,6 @@ export default function App() {
       }
     }catch(e){setError(e.message);}
   }
-  const selectedIndex=selected?visibleItems.findIndex(item=>item.id===selected.id):-1;
-  function moveSelected(delta){
-    if(!visibleItems.length)return;
-    const next=(Math.max(0,selectedIndex)+delta+visibleItems.length)%visibleItems.length;
-    setSelected(visibleItems[next]);
-  }
   function handleModalTouchStart(e){modalTouchRef.current={x:e.touches[0].clientX,y:e.touches[0].clientY};}
   function handleModalTouchEnd(e){
     if(!modalTouchRef.current)return;
@@ -322,6 +316,12 @@ export default function App() {
     if(selectedDay){const d=new Date(item.capture_at||item.created_at);if(d.getFullYear()!==year||d.getMonth()!==month||d.getDate()!==selectedDay)return false;}
     return true;
   }),[items,selectedDay,year,month]);
+  const selectedIndex=selected?visibleItems.findIndex(item=>item.id===selected.id):-1;
+  function moveSelected(delta){
+    if(!visibleItems.length)return;
+    const next=(Math.max(0,selectedIndex)+delta+visibleItems.length)%visibleItems.length;
+    setSelected(visibleItems[next]);
+  }
   const groupedItems=useMemo(()=>{
     const sorted=[...visibleItems].sort((a,b)=>{
       const da=new Date(a.capture_at||a.created_at||0).getTime()||0;
