@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Zip, ZipPassThrough } from 'fflate';
 import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Search, Upload,
   CloudUpload, HardDrive, Download, Sun, Moon, LogOut, LoaderCircle, X,
@@ -144,7 +145,7 @@ export default function App() {
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[selected,setSelected]=useState(null);
   const [month,setMonth]=useState(new Date().getMonth()),[year,setYear]=useState(new Date().getFullYear()),[selectedDay,setSelectedDay]=useState(null);
   const [mobileNav,setMobileNav]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[previewUrl,setPreviewUrl]=useState(null);
-  const [selectedIds,setSelectedIds]=useState([]);
+  const [selectedIds,setSelectedIds]=useState([]),[selectedDate,setSelectedDate]=useState(()=>new Date().toISOString().slice(0,10)),[bulkBusy,setBulkBusy]=useState(false);
   const suppressOpenRef=useRef(false),modalTouchRef=useRef(null),loadRequestRef=useRef(0),longPressTimerRef=useRef(null),longPressTriggeredRef=useRef(false);
   const inputRef=useRef(null),zipInputRef=useRef(null);
   const token=session?.access_token;
@@ -275,23 +276,47 @@ export default function App() {
     setSelectedIds(current=>current.includes(id)?current.filter(x=>x!==id):[...current,id]);
   }
   async function bulkAction(name){
-    const ids=[...selectedIds];if(!ids.length)return;
+    const ids=[...selectedIds];if(!ids.length||bulkBusy)return;
+    setBulkBusy(true);setError('');
     try{
       if(name==='download'){
-        for(const id of ids){
-          const item=items.find(x=>x.id===id);if(!item)continue;
-          const data=await api('download',{mediaId:id});
-          const a=document.createElement('a');a.href=data.url;a.download=item.original_name;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
-          await new Promise(resolve=>setTimeout(resolve,180));
+        const selectedItems=ids.map(id=>items.find(x=>x.id===id)).filter(Boolean);
+        const chunks=[];let resolveZip,rejectZip;
+        const zipFinished=new Promise((resolve,reject)=>{resolveZip=resolve;rejectZip=reject;});
+        const zip=new Zip((error,data,final)=>{if(error){rejectZip(error);return;}if(data?.length)chunks.push(data);if(final)resolveZip();});
+        const usedNames=new Set();
+        for(let index=0;index<selectedItems.length;index++){
+          const item=selectedItems[index];
+          notify('Собираю архив: '+(index+1)+' из '+selectedItems.length);
+          const link=await api('download',{mediaId:item.id});
+          const response=await fetch(link.url);
+          if(!response.ok)throw new Error('Не удалось скачать файл: '+item.original_name);
+          let filename=item.original_name||('file-'+(index+1));
+          if(usedNames.has(filename)){const dot=filename.lastIndexOf('.');const base=dot>0?filename.slice(0,dot):filename;const ext=dot>0?filename.slice(dot):'';let suffix=2;while(usedNames.has(base+' ('+suffix+')'+ext))suffix++;filename=base+' ('+suffix+')'+ext;}
+          usedNames.add(filename);
+          const entry=new ZipPassThrough(filename);zip.add(entry);
+          const reader=response.body?.getReader();
+          if(reader){while(true){const {done,value}=await reader.read();if(done){entry.push(new Uint8Array(0),true);break;}entry.push(value,false);}}
+          else entry.push(new Uint8Array(await response.arrayBuffer()),true);
         }
-        notify('Подготовлено к скачиванию: '+ids.length+' файлов');
+        zip.end();await zipFinished;
+        const blob=new Blob(chunks,{type:'application/zip'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');
+        anchor.href=url;anchor.download='oriant-photos-'+new Date().toISOString().slice(0,10)+'.zip';document.body.appendChild(anchor);anchor.click();anchor.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),60000);
+        notify('Архив готов: '+selectedItems.length+' файлов');
+      }else if(name==='move-date'){
+        if(!selectedDate)throw new Error('Выбери дату для переноса.');
+        const captureAt=new Date(selectedDate+'T12:00:00').toISOString();
+        await api('bulk-move-date',{mediaIds:ids,captureAt});
+        notify('Дата изменена у файлов: '+ids.length);
+        setSelectedIds([]);await load();
       }else{
         await api(name==='favorite'?'bulk-favorite':'bulk-trash',{mediaIds:ids});
         notify(name==='favorite'?'Добавлено в избранное: '+ids.length:'Перемещено в корзину: '+ids.length);
-        setSelectedIds([]);
-        await load();
+        setSelectedIds([]);await load();
       }
-    }catch(e){setError(e.message);}
+    }catch(e){setError(e.message||'Не удалось выполнить действие.');}
+    finally{setBulkBusy(false);}
   }
   function handleModalTouchStart(e){modalTouchRef.current={x:e.touches[0].clientX,y:e.touches[0].clientY};}
   function handleModalTouchEnd(e){
@@ -374,7 +399,7 @@ export default function App() {
     {activeTab==='library'&&<section className="photo-panel tab-panel">
       <div className="photo-panel-heading"><div><div className="photo-step">01 / ТВОЯ БИБЛИОТЕКА</div><h2>{view==='trash'?'Корзина':view==='favorites'?'Избранное':'Все воспоминания'}</h2><p>{items.length} файлов · сначала новые, затем старые</p></div><button className="photo-refresh" onClick={refresh} title="Обновить"><RefreshCw size={16}/></button></div>
       <div className="photo-storage-summary"><div className="photo-storage-main"><div className="photo-storage-icon"><HardDrive size={19}/></div><div><span>ЗАНЯТО В ХРАНИЛИЩЕ</span><strong>{formatBytes(stats?.totals?.total_bytes||0)}</strong><span className="photo-storage-available-label">ДОСТУПНО</span><b className="photo-storage-available">{formatBytes(storageRemaining)}</b></div></div><div className="photo-storage-breakdown">{(stats?.storages||[]).map((s,i)=><div className="photo-bucket" key={s.name}><div><span>{s.name}</span><b>{formatBytes(s.remaining_bytes)} свободно</b></div><div className="photo-bucket-track"><i style={{width:(Number(s.capacity_bytes)>0?Math.min(100,Number(s.used_bytes)/Number(s.capacity_bytes)*100):0)+'%'}}/></div></div>)}</div></div>
-      {selectedIds.length>0&&<div className="photo-selection-toolbar"><div><b>{selectedIds.length}</b> выбрано <button onClick={()=>setSelectedIds([])}>Снять выделение</button></div><div><button onClick={()=>bulkAction('download')}><Download size={15}/> Скачать</button><button onClick={()=>bulkAction('favorite')}><Heart size={15}/> В избранное</button><button className="selection-danger" onClick={()=>bulkAction('trash')}><Trash2 size={15}/> В корзину</button></div></div>}
+
       <div className="photo-library-toolbar"><div className="photo-filter-tabs"><button className={view==='all'?'active':''} onClick={()=>{setView('all');setType('all');setSelectedDay(null)}}>Все файлы</button><button className={view==='favorites'?'active':''} onClick={()=>{setView('favorites');setType('all');setSelectedDay(null)}}><Heart size={14}/> Избранное</button><button className={view==='trash'?'active':''} onClick={()=>{setView('trash');setType('all');setSelectedDay(null)}}><Trash2 size={14}/> Корзина</button></div><div className="photo-type-filter"><button className={type==='all'?'active':''} onClick={()=>setType('all')}>Все</button><button className={type==='image'?'active':''} onClick={()=>setType('image')}>Фото</button><button className={type==='video'?'active':''} onClick={()=>setType('video')}>Видео</button></div></div>
       {loading?<div className="photo-empty"><LoaderCircle className="spin" size={25}/><p>Загружаем медиатеку…</p></div>:visibleItems.length===0?<div className="photo-empty"><div className="photo-empty-icon"><ImagePlus size={25}/></div><h3>{view==='trash'?'Корзина пуста':query?'Ничего не найдено':'Здесь пока нет файлов'}</h3><p>{view==='trash'?'Удалённые файлы появятся здесь.':'Перейди во вкладку «Загрузить», чтобы добавить фотографии, видео или ZIP-архив.'}</p><button className="photo-primary-btn" onClick={()=>setActiveTab('upload')}><CloudUpload size={16}/> Перейти к загрузке</button></div>:<div className="photo-date-groups">{groupedItems.map(group=><section className="photo-date-group" key={group.key}><div className="photo-date-heading"><h3>{group.title}</h3><span>{group.items.length} {group.items.length===1?'файл':group.items.length<5?'файла':'файлов'}</span></div><div className="photo-media-grid">{group.items.map(item=><article className={'photo-media-card '+(selectedIds.includes(item.id)?'is-selected':'')} key={item.id}><button className="photo-media-preview" onPointerDown={()=>{longPressTriggeredRef.current=false;clearTimeout(longPressTimerRef.current);longPressTimerRef.current=setTimeout(()=>{longPressTriggeredRef.current=true;suppressOpenRef.current=true;toggleSelected(item.id);},480);}} onPointerUp={()=>clearTimeout(longPressTimerRef.current)} onPointerLeave={()=>clearTimeout(longPressTimerRef.current)} onPointerCancel={()=>clearTimeout(longPressTimerRef.current)} onClick={()=>{if(longPressTriggeredRef.current){longPressTriggeredRef.current=false;return;}if(selectedIds.length){toggleSelected(item.id);return;}setSelected(item);}}>{item.thumbnail_url?<img src={item.thumbnail_url} loading={prioritizedThumbnailIds.has(item.id)?'eager':'lazy'} decoding="async" fetchPriority={prioritizedThumbnailIds.has(item.id)?'high':'auto'} alt={item.original_name}/>:<div className="photo-thumb-fallback">{item.media_type==='video'?<Video/>:<Images/>}</div>}{item.media_type==='video'&&<span className="photo-video-chip"><Film size={12}/>{item.duration_seconds?Math.floor(item.duration_seconds/60)+':'+String(Math.floor(item.duration_seconds%60)).padStart(2,'0'):'Видео'}</span>}</button><div className="photo-media-info"><div><b title={item.original_name}>{item.original_name}</b><span>{formatBytes(item.file_size_bytes)}</span></div><button className={'photo-favorite '+(item.is_favorite?'favorited':'')} onClick={()=>action('favorite',item,!item.is_favorite)} title="Избранное"><Heart size={16} fill={item.is_favorite?'currentColor':'none'}/></button></div>{view==='trash'&&<div className="photo-trash-actions"><button onClick={()=>action('restore',item)}><RotateCcw size={13}/>Восстановить</button><button onClick={()=>action('delete-permanently',item)}><Trash2 size={13}/>Удалить навсегда</button></div>}</article>)}</div></section>)}</div>}
     </section>}
@@ -384,6 +409,13 @@ export default function App() {
       {!uploading&&uploadSummary&&<div className="photo-upload-result"><div className="photo-result-icon"><Check size={21}/></div><div><h3>Последняя загрузка завершена</h3><p>Добавлено: {uploadSummary.done} · дубликаты: {uploadSummary.skipped} · ошибки: {uploadSummary.failed}{uploadSummary.ignored?' · пропущено: '+uploadSummary.ignored:''}</p></div></div>}
       <div className="photo-upload-bottom"><span><HardDrive size={15}/> Свободно: <b>{formatBytes(storageRemaining)}</b></span><span>Файлы хранятся приватно</span></div>
     </section>}
+    {activeTab==='library'&&view!=='trash'&&selectedIds.length>0&&<aside className="photo-selection-dock" aria-label="Действия с выбранными файлами">
+      <div className="photo-dock-head"><div><strong>{selectedIds.length}</strong><span> выбрано</span></div><button onClick={()=>setSelectedIds([])} aria-label="Снять выделение" title="Снять выделение"><X size={17}/></button></div>
+      <button className="photo-dock-action" onClick={()=>bulkAction('download')} disabled={bulkBusy}><Download size={17}/>{bulkBusy?'Подготовка…':'Скачать ZIP-архив'}</button>
+      <button className="photo-dock-action" onClick={()=>bulkAction('favorite')} disabled={bulkBusy}><Heart size={17}/>В избранное</button>
+      <div className="photo-dock-date"><label htmlFor="bulk-capture-date">Переместить на дату</label><input id="bulk-capture-date" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/><button onClick={()=>bulkAction('move-date')} disabled={bulkBusy||!selectedDate}><CalendarDays size={16}/>Применить дату</button></div>
+      <button className="photo-dock-action danger" onClick={()=>bulkAction('trash')} disabled={bulkBusy}><Trash2 size={17}/>Удалить в корзину</button>
+    </aside>}
     <footer className="photo-footer"><span>ORIANT PHOTOS</span></footer>
     <input ref={inputRef} type="file" multiple accept="image/*,video/*" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
     <input ref={zipInputRef} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
