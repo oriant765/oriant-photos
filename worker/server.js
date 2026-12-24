@@ -145,6 +145,21 @@ async function uploadMediaPart(req,res,user,url){
   DO UPDATE SET etag=EXCLUDED.etag,size_bytes=EXCLUDED.size_bytes,updated_at=now()`,[id,partNumber,result.ETag,size]);
  return json(res,200,{ok:true,partNumber});
 }
+async function ensureVideoThumbnailJobsTable(){
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.video_thumbnail_jobs (
+  id uuid PRIMARY KEY, owner_id uuid NOT NULL, media_id uuid NOT NULL UNIQUE,
+  storage_node_id uuid NOT NULL, object_key text NOT NULL, duration_seconds double precision,
+  status text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0,
+  locked_at timestamptz, last_error text, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+ )`);
+ await pool.query("CREATE INDEX IF NOT EXISTS video_thumbnail_jobs_queue_idx ON public.video_thumbnail_jobs(status,created_at)");
+}
+async function enqueueVideoThumbnailJob(ownerId,mediaId,node,key,duration){
+ await ensureVideoThumbnailJobsTable();
+ await pool.query("INSERT INTO public.video_thumbnail_jobs(id,owner_id,media_id,storage_node_id,object_key,duration_seconds) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
+ [crypto.randomUUID(),ownerId,mediaId,node.id,key,Number(duration)||null]);
+}
 async function completeMediaUpload(req,res,user){
  const body=await readJsonBody(req),id=String(body.uploadId||"");
  if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid upload id"});
@@ -163,6 +178,11 @@ async function completeMediaUpload(req,res,user){
  await client.send(new CompleteMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id,MultipartUpload:{Parts:parts.map(p=>({PartNumber:Number(p.part_number),ETag:p.etag}))}}));
  if(session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i)){
   await enqueueMetadataJob(user.id,session.media_id,node,session.object_key,null);
+ }
+ const videoMeta=await pool.query("SELECT width,height,duration_seconds FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
+ const dimensions=videoMeta.rows[0]||{};
+ if(session.original_name.match(/\\.(mp4|m4v|mov|mkv|avi|webm|3gp)$/i) && (Number(dimensions.width)>1920 || Number(dimensions.height)>1080)){
+  await enqueueVideoThumbnailJob(user.id,session.media_id,node,session.object_key,dimensions.duration_seconds);
  }
  await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
  await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[id]);
