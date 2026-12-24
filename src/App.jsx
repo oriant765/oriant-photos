@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 
 const WORKER_URL = '/worker';
-const LIBRARY_PAGE_SIZE = 200;
+const LIBRARY_PAGE_SIZE = 500;
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 
