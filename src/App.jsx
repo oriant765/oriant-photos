@@ -286,7 +286,7 @@ export default function App() {
         setUploadText('Загрузка частями: '+file.name);
         const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer);
         mediaId=created.mediaId;
-        const highResolutionVideo=file.type.startsWith('video/')&&(Number(meta.width)>1920||Number(meta.height)>1080);
+        const highResolutionVideo=file.type.startsWith('video/')&&created.thumbnailQueued===true;
         if(highResolutionVideo){
           setUploadText('Видео загружено. Миниатюра готовится в фоне: '+file.name);
         } else {
