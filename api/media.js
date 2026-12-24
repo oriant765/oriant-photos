@@ -15,6 +15,15 @@ const pool = globalThis.__oriantPhotosPool || new Pool({
 });
 globalThis.__oriantPhotosPool = pool;
 const clients = new Map();
+function mediaProxyUrl(userId, mediaId, kind) {
+  const secret = process.env.ORIANT_PHOTOS_PASSWORD;
+  if (!secret) throw new Error("Media proxy signing is not configured");
+  const expires = Math.floor(Date.now() / 1000) + 1800;
+  const payload = [userId, mediaId, kind, expires].join(":");
+  const signature = crypto.createHmac("sha256", secret).update(payload).digest("hex");
+  return "/worker/media-proxy?mediaId=" + encodeURIComponent(mediaId) +
+    "&kind=" + encodeURIComponent(kind) + "&exp=" + expires + "&sig=" + signature;
+}
 
 const send = (res, status, data) => res.status(status).json(data);
 const safeName = (name) => String(name || "file").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 140) || "file";
@@ -91,10 +100,7 @@ export default async function handler(req, res) {
           try {
             if (!nodePromises.has(row.storage_node_id)) nodePromises.set(row.storage_node_id, getNode(db,row.storage_node_id));
             const node = await nodePromises.get(row.storage_node_id);
-            const { client, bucket } = storageConfig(node);
-            thumbnailUrl = await getSignedUrl(client, new GetObjectCommand({
-              Bucket: bucket, Key: row.thumbnail_key, ResponseContentType: "image/jpeg"
-            }), { expiresIn: 3600 });
+            thumbnailUrl = mediaProxyUrl(user.id, row.id, "thumbnail");
           } catch {}
         }
         return { ...row, thumbnail_url: thumbnailUrl };
@@ -201,10 +207,8 @@ export default async function handler(req, res) {
     if (action === "preview") {
       const media = await db.query("SELECT id,storage_node_id,object_key,original_name,mime_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL", [body.mediaId,user.id]);
       if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
-      const row = media.rows[0], node = await getNode(db,row.storage_node_id);
-      const { client,bucket } = storageConfig(node);
-      const disposition = "inline; filename*=UTF-8''" + encodeURIComponent(row.original_name);
-      const url = await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentDisposition:disposition,ResponseContentType:row.mime_type}),{expiresIn:900});
+      const row = media.rows[0];
+      const url = mediaProxyUrl(user.id, row.id, "original");
       return send(res,200,{url});
     }
 
@@ -214,11 +218,9 @@ export default async function handler(req, res) {
         [body.mediaId,user.id]
       );
       if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
-      const row = media.rows[0], node = await getNode(db,row.storage_node_id);
-      const { client,bucket } = storageConfig(node);
-      const disposition = "attachment; filename*=UTF-8''" + encodeURIComponent(row.original_name);
-      const url = await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentDisposition:disposition,ResponseContentType:row.mime_type}),{expiresIn:900});
-      return send(res,200,{url});
+      const row = media.rows[0];
+      const url = mediaProxyUrl(user.id, row.id, "original");
+      return send(res,200,{url, fileName:row.original_name});
     }
 
     if (action === "bulk-move-date") {
