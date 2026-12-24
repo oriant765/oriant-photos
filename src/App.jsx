@@ -31,12 +31,43 @@ function uploadWithProgress(url,form,token,onProgress){
 }
 
 
+async function uploadMediaInChunks(file,token,metadata,onProgress){
+  const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  const initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size,mimeType:file.type,...metadata})});
+  const initData=await initResponse.json().catch(()=>({}));
+  if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку файла.');
+  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||8*1024*1024;
+  let transferred=0;
+  try{
+    for(let start=0,partNumber=1;start<file.size;start+=partSize,partNumber++){
+      const chunk=file.slice(start,Math.min(file.size,start+partSize));
+      let uploaded=false,lastError=null;
+      for(let attempt=0;attempt<3&&!uploaded;attempt++){
+        try{
+          const response=await uploadWithProgress(WORKER_URL+'/media-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.(transferred+loaded,file.size));
+          const data=await response.json().catch(()=>({}));
+          if(!response.ok){const error=new Error(data.error||'Не удалось передать часть '+partNumber+' файла.');if(response.status<500&&response.status!==408&&response.status!==429)error.noRetry=true;throw error;}
+          uploaded=true;transferred+=chunk.size;onProgress?.(transferred,file.size);
+        }catch(error){lastError=error;if(error.noRetry||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,800*(attempt+1)));}
+      }
+      if(!uploaded)throw lastError||new Error('Не удалось передать часть файла.');
+    }
+    const completeResponse=await fetch(WORKER_URL+'/media-upload/complete',{method:'POST',headers,body:JSON.stringify({uploadId})});
+    const completeData=await completeResponse.json().catch(()=>({}));
+    if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку файла.');
+    return completeData;
+  }catch(error){
+    fetch(WORKER_URL+'/media-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId})}).catch(()=>{});
+    throw error;
+  }
+}
+
 async function uploadArchiveInChunks(file,token,onProgress){
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   const initResponse=await fetch(WORKER_URL+'/archive-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size})});
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку ZIP-архива.');
-  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||128*1024*1024;
+  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||8*1024*1024;
   let transferred=0;
   try{
     for(let start=0,partNumber=1;start<file.size;start+=partSize,partNumber++){
@@ -237,14 +268,8 @@ export default function App() {
         setUploadText('Подготовка: '+file.name);
         const meta=await readFileMetadata(file);
         if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
-        const form=new FormData();
-        Object.entries({file_name:file.name,mime_type:file.type,size:String(file.size),last_modified:String(file.lastModified||Date.now()),capture_at:meta.captureAt,width:meta.width||'',height:meta.height||'',duration:meta.duration||'',camera_make:meta.cameraMake||'',camera_model:meta.cameraModel||''}).forEach(([k,v])=>form.append(k,String(v)));
-        form.append('file',file,file.name);
-        setUploadText('Загрузка: '+file.name);
-        const response=await uploadWithProgress(WORKER_URL+'/upload',form,token,reportTransfer);
-        const created=await response.json().catch(()=>({}));
-        if(response.status===409){skipped++;transferredBytes+=fileTransferred;processed++;setUploadProgress(Math.round((processed/files.length)*100));setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});continue;}
-        if(!response.ok)throw new Error(created.error||'Не удалось передать файл в хранилище.');
+        setUploadText('Загрузка частями: '+file.name);
+        const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer);
         mediaId=created.mediaId;
         setUploadText('Создание миниатюры: '+file.name);
         try {
