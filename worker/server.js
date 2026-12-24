@@ -179,14 +179,16 @@ async function completeMediaUpload(req,res,user){
  if(session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i)){
   await enqueueMetadataJob(user.id,session.media_id,node,session.object_key,null);
  }
+ let thumbnailQueued=false;
  const videoMeta=await pool.query("SELECT width,height,duration_seconds FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
  const dimensions=videoMeta.rows[0]||{};
  if(session.original_name.match(/\\.(mp4|m4v|mov|mkv|avi|webm|3gp)$/i) && (Number(dimensions.width)>1920 || Number(dimensions.height)>1080)){
   await enqueueVideoThumbnailJob(user.id,session.media_id,node,session.object_key,dimensions.duration_seconds);
+  thumbnailQueued=true;
  }
  await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
  await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[id]);
- return json(res,200,{ok:true,mediaId:session.media_id,storage:node.name});
+ return json(res,200,{ok:true,mediaId:session.media_id,storage:node.name,thumbnailQueued});
 }
 async function abortMediaUpload(req,res,user){
  const body=await readJsonBody(req),id=String(body.uploadId||"");
