@@ -78,10 +78,12 @@ export default async function handler(req, res) {
         if (type === "image" || type === "video") { params.push(type); where += " AND media_type=$" + params.length; }
       }
       if (q) { params.push("%" + q.replace(/[\\%_]/g, "\\$&") + "%"); where += " AND original_name ILIKE $" + params.length; }
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const countResult = await db.query(`SELECT COUNT(*)::int AS total FROM public.media_items WHERE ${where}`, params);
       const result = await db.query(
         `SELECT id, original_name, mime_type, media_type, file_size_bytes, capture_at, width, height, duration_seconds, camera_make, camera_model, is_favorite, deleted_at, thumbnail_key, storage_node_id, created_at
          FROM public.media_items WHERE ${where}
-         ORDER BY COALESCE(capture_at, created_at) DESC LIMIT ${limit}`,
+         ORDER BY COALESCE(capture_at, created_at) DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
         params
       );
       const nodePromises = new Map();
@@ -101,7 +103,7 @@ export default async function handler(req, res) {
         }
         return { ...row, thumbnail_url: thumbnailUrl };
       }));
-      return send(res, 200, { items });
+      return send(res, 200, { items, total: countResult.rows[0]?.total || 0 });
     }
 
     const body = req.body || {};
