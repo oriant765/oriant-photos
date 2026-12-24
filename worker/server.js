@@ -93,6 +93,92 @@ async function processArchive(stream,user){
  }
  return stats;
 }
+async function ensureMediaUploadTables(){
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_sessions (
+  id uuid PRIMARY KEY, media_id uuid NOT NULL UNIQUE, owner_id uuid NOT NULL,
+  storage_node_id uuid NOT NULL, object_key text NOT NULL, original_name text NOT NULL,
+  file_size_bytes bigint NOT NULL, s3_upload_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+ )`);
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_parts (
+  upload_session_id uuid NOT NULL REFERENCES public.media_upload_sessions(id) ON DELETE CASCADE,
+  part_number integer NOT NULL, etag text NOT NULL, size_bytes bigint NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(upload_session_id,part_number)
+ )`);
+}
+async function initMediaUpload(req,res,user){
+ await ensureMediaUploadTables();
+ const body=await readJsonBody(req),fileName=safeName(body.fileName),size=Number(body.size),mimeType=String(body.mimeType||"application/octet-stream");
+ if(!Number.isSafeInteger(size)||size<1||size>5*1024**3)return json(res,413,{error:"Файл должен быть размером не более 5 ГБ."});
+ if(!mimeType.startsWith("image/")&&!mimeType.startsWith("video/"))return json(res,400,{error:"Поддерживаются только фото и видео."});
+ const node=await chooseNode(),{client,bucket}=clientFor(node),uploadId=crypto.randomUUID();
+ const mediaId=crypto.randomUUID(),key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
+ const captureAt=body.captureAt?new Date(body.captureAt):null;
+ const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
+ const reserved=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel});
+ if(!reserved)return json(res,409,{error:"Файл с таким названием уже есть в архиве: "+fileName});
+ let created;
+ try{
+  created=await client.send(new CreateMultipartUploadCommand({Bucket:bucket,Key:key,ContentType:mimeType}));
+  if(!created.UploadId)throw new Error("Storage did not create a multipart upload");
+  await pool.query("INSERT INTO public.media_upload_sessions(id,media_id,owner_id,storage_node_id,object_key,original_name,file_size_bytes,s3_upload_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+   [uploadId,reserved,user.id,node.id,key,fileName,size,created.UploadId]);
+ }catch(error){
+  if(created?.UploadId)await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:key,UploadId:created.UploadId})).catch(()=>{});
+  await removeReserved(user,reserved,node,key);throw error;
+ }
+ return json(res,200,{uploadId,mediaId:reserved,partSize:8*1024*1024});
+}
+async function uploadMediaPart(req,res,user,url){
+ const id=String(url.searchParams.get("id")||""),partNumber=Number(url.searchParams.get("partNumber"));
+ if(!/^[0-9a-f-]{36}$/i.test(id)||!Number.isInteger(partNumber)||partNumber<1||partNumber>10000)return json(res,400,{error:"Invalid upload or part number"});
+ const found=await pool.query("SELECT * FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[id,user.id]),session=found.rows[0];
+ if(!session)return json(res,404,{error:"Upload session not found"});
+ const size=Number(req.headers["content-length"]||0);
+ if(!Number.isSafeInteger(size)||size<1||size>32*1024*1024)return json(res,413,{error:"Upload part must be no larger than 32 MB"});
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[session.storage_node_id]),node=nodeResult.rows[0];
+ if(!node)throw new Error("Storage bucket is unavailable");
+ const {client,bucket}=clientFor(node);
+ const result=await client.send(new UploadPartCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id,PartNumber:partNumber,Body:req,ContentLength:size}));
+ if(!result.ETag)throw new Error("Storage did not return an ETag for the uploaded part");
+ await pool.query(`INSERT INTO public.media_upload_parts(upload_session_id,part_number,etag,size_bytes)
+  VALUES($1,$2,$3,$4) ON CONFLICT(upload_session_id,part_number)
+  DO UPDATE SET etag=EXCLUDED.etag,size_bytes=EXCLUDED.size_bytes,updated_at=now()`,[id,partNumber,result.ETag,size]);
+ return json(res,200,{ok:true,partNumber});
+}
+async function completeMediaUpload(req,res,user){
+ const body=await readJsonBody(req),id=String(body.uploadId||"");
+ if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid upload id"});
+ const found=await pool.query("SELECT * FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[id,user.id]),session=found.rows[0];
+ if(!session)return json(res,404,{error:"Upload session not found"});
+ const partsResult=await pool.query("SELECT part_number,etag,size_bytes FROM public.media_upload_parts WHERE upload_session_id=$1 ORDER BY part_number",[id]),parts=partsResult.rows;
+ const total=parts.reduce((sum,p)=>sum+Number(p.size_bytes),0);
+ if(!parts.length||total!==Number(session.file_size_bytes))return json(res,400,{error:"Файл передан не полностью. Повтори отправку недостающих частей."});
+ for(let i=0;i<parts.length;i++){
+  if(Number(parts[i].part_number)!==i+1)return json(res,400,{error:"В загрузке отсутствует часть "+(i+1)});
+  if(i<parts.length-1&&Number(parts[i].size_bytes)<5*1024*1024)return json(res,400,{error:"Размер части файла слишком мал"});
+ }
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[session.storage_node_id]),node=nodeResult.rows[0];
+ if(!node)throw new Error("Storage bucket is unavailable");
+ const {client,bucket}=clientFor(node);
+ await client.send(new CompleteMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id,MultipartUpload:{Parts:parts.map(p=>({PartNumber:Number(p.part_number),ETag:p.etag}))}}));
+ if(session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i)){
+  await enqueueMetadataJob(user.id,session.media_id,node,session.object_key,null);
+ }
+ await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
+ await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[id]);
+ return json(res,200,{ok:true,mediaId:session.media_id,storage:node.name});
+}
+async function abortMediaUpload(req,res,user){
+ const body=await readJsonBody(req),id=String(body.uploadId||"");
+ if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid upload id"});
+ const found=await pool.query("SELECT * FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[id,user.id]),session=found.rows[0];
+ if(!session)return json(res,200,{ok:true});
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[session.storage_node_id]),node=nodeResult.rows[0];
+ if(node){const {client,bucket}=clientFor(node);await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id})).catch(error=>console.error("Could not abort media multipart upload:",error?.message||error));await removeReserved(user,session.media_id,node,session.object_key);}
+ await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[id]);
+ return json(res,200,{ok:true});
+}
+
 async function ensureArchiveJobsTable(){
  await pool.query(`CREATE TABLE IF NOT EXISTS public.archive_jobs (
   id uuid PRIMARY KEY,
@@ -140,7 +226,7 @@ async function initArchiveUpload(req,res,user){
   await pool.query("INSERT INTO public.archive_upload_sessions(id,owner_id,storage_node_id,object_key,original_name,file_size_bytes,s3_upload_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
    [id,user.id,node.id,key,fileName,size,created.UploadId]);
  }catch(error){await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:key,UploadId:created.UploadId})).catch(()=>{});throw error;}
- return json(res,200,{uploadId:id,partSize:128*1024*1024,fileName});
+ return json(res,200,{uploadId:id,partSize:8*1024*1024,fileName});
 }
 async function uploadArchivePart(req,res,user,url){
  const id=String(url.searchParams.get("id")||""),partNumber=Number(url.searchParams.get("partNumber"));
@@ -424,9 +510,13 @@ const server=http.createServer(async(req,res)=>{
   });
   if((req.method==="GET"||req.method==="HEAD")&&url.pathname==="/media-proxy"){try{return await handleMediaProxy(req,res,url);}catch(error){console.error("Media proxy error:",error?.stack||error);if(!res.headersSent)return json(res,error.$metadata?.httpStatusCode||500,{error:"Could not load media"});res.destroy(error);return;}}
   if(req.method==="GET"&&url.pathname==="/archive-job"){try{const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});return await getArchiveJob(req,res,user,url);}catch(error){console.error(error);return json(res,500,{error:"Could not read archive status"});}}
-  if(req.method!=="POST"||!["/upload","/thumbnail","/upload-archive","/archive-upload/init","/archive-upload/part","/archive-upload/complete","/archive-upload/abort"].includes(url.pathname))return json(res,404,{error:"Not found"});
+  if(req.method!=="POST"||!["/upload","/thumbnail","/upload-archive","/archive-upload/init","/archive-upload/part","/archive-upload/complete","/archive-upload/abort","/media-upload/init","/media-upload/part","/media-upload/complete","/media-upload/abort"].includes(url.pathname))return json(res,404,{error:"Not found"});
   try{
     const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});
+    if(url.pathname==="/media-upload/init")return await initMediaUpload(req,res,user);
+    if(url.pathname==="/media-upload/part")return await uploadMediaPart(req,res,user,url);
+    if(url.pathname==="/media-upload/complete")return await completeMediaUpload(req,res,user);
+    if(url.pathname==="/media-upload/abort")return await abortMediaUpload(req,res,user);
     if(url.pathname==="/archive-upload/init")return await initArchiveUpload(req,res,user);
     if(url.pathname==="/archive-upload/part")return await uploadArchivePart(req,res,user,url);
     if(url.pathname==="/archive-upload/complete")return await completeArchiveUpload(req,res,user);
