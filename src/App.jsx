@@ -231,6 +231,19 @@ export default function App() {
     const totalBytes=files.reduce((sum,file)=>sum+(Number(file.size)||0),0);let transferredBytes=0;
     setUploadTransfer({loaded:0,total:totalBytes,currentFile:files[0]?.name||'',fileLoaded:0,fileTotal:files[0]?.size||0,partNumber:0,partCount:0});
     let done=0,failed=0,skipped=0,ignored=0,processed=0;
+    const duplicateNames=new Set();
+    try{
+      const eligibleNames=files.filter(file=>file.type.startsWith('image/')||file.type.startsWith('video/')).map(file=>file.name);
+      if(eligibleNames.length){
+        setUploadText('Проверка дубликатов: '+eligibleNames.length+' файлов');
+        const duplicateCheck=await api('check-duplicates',{fileNames:eligibleNames});
+        for(const name of (duplicateCheck.duplicates||[]))duplicateNames.add(String(name).toLowerCase());
+      }
+    }catch(error){
+      setError('Не удалось проверить дубликаты: '+(error.message||'ошибка сервера'));
+      setUploading(false);
+      return;
+    }
     for(const file of files){
       let mediaId=null,fileTransferred=0;
       setUploadTransfer(current=>({...current,currentFile:file.name,fileLoaded:0,fileTotal:file.size,partNumber:0,partCount:0}));
@@ -259,9 +272,7 @@ export default function App() {
           transferredBytes+=fileTransferred;processed++;setUploadProgress(Math.round(processed/files.length*100));setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});continue;
         }
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
-        setUploadText('Проверка дубликата: '+file.name);
-        const duplicateCheck=await api('check-duplicates',{fileNames:[file.name]});
-        if((duplicateCheck.duplicates||[]).length){
+        if(duplicateNames.has(file.name.normalize('NFKC').replace(/[^\\p{L}\\p{N}._-]+/gu,'_').slice(0,140).toLowerCase())){
           skipped++;fileTransferred=file.size;transferredBytes+=file.size;processed++;setUploadProgress(Math.round(processed/files.length*100));
           setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes,currentFile:file.name,fileLoaded:file.size,fileTotal:file.size,partNumber:0,partCount:0});
           continue;
