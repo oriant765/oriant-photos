@@ -182,7 +182,7 @@ async function completeMediaUpload(req,res,user){
  let thumbnailQueued=false;
  const videoMeta=await pool.query("SELECT width,height,duration_seconds FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
  const dimensions=videoMeta.rows[0]||{};
- if(session.original_name.match(/\\.(mp4|m4v|mov|mkv|avi|webm|3gp)$/i) && (Number(dimensions.width)>1920 || Number(dimensions.height)>1080)){
+ if(/\.(mp4|m4v|mov|mkv|avi|webm|3gp|mts|m2ts|3g2)$/i.test(session.original_name)){
   await enqueueVideoThumbnailJob(user.id,session.media_id,node,session.object_key,dimensions.duration_seconds);
   thumbnailQueued=true;
  }
