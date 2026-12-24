@@ -375,7 +375,7 @@ async function handleMediaProxy(req,res,url){
  const kind=String(url.searchParams.get("kind")||"");
  const expires=Number(url.searchParams.get("exp"));
  const signature=String(url.searchParams.get("sig")||"");
- if(!/^[0-9a-f-]{36}$/i.test(mediaId)||!["original","thumbnail"].includes(kind)||!Number.isInteger(expires)||expires<=Math.floor(Date.now()/1000)||expires>Math.floor(Date.now()/1000)+1900||!/^[a-f0-9]{64}$/i.test(signature)){
+ if(!/^[0-9a-f-]{36}$/i.test(mediaId)||!["original","thumbnail","download"].includes(kind)||!Number.isInteger(expires)||expires<=Math.floor(Date.now()/1000)||expires>Math.floor(Date.now()/1000)+1900||!/^[a-f0-9]{64}$/i.test(signature)){
   return json(res,403,{error:"Invalid or expired media link"});
  }
  const payload=[ "00000000-0000-4000-8000-000000000001",mediaId,kind,expires ].join(":");
@@ -397,6 +397,7 @@ async function handleMediaProxy(req,res,url){
  const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:key,...(range?{Range:range}:{})}));
  const headers={
   "Content-Type":kind==="thumbnail"?"image/jpeg":(row.mime_type||"application/octet-stream"),
+  ...(kind==="download"?{"Content-Disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(row.original_name)}:{}),
   "Cache-Control":"private, max-age=300",
   "Accept-Ranges":"bytes",
   "X-Content-Type-Options":"nosniff"
