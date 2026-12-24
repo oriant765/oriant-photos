@@ -455,8 +455,13 @@ async function handleUpload(req,res,user,purpose){
         const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
         await up.done();
         if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,fields.last_modified?new Date(Number(fields.last_modified)).toISOString():null);
+        let thumbnailQueued=false;
+        if(mimeType.startsWith("video/")&&(Number(fields.width)>1920||Number(fields.height)>1080)){
+          try{await enqueueVideoThumbnailJob(user.id,mediaId,node,key,fields.width,fields.height,fields.duration);thumbnailQueued=true;}
+          catch(error){console.error("Could not enqueue HD video thumbnail:",mediaId,error?.message||error);}
+        }
         await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
-        result={ok:true,mediaId,storage:node.name,metadataQueued:mimeType.startsWith("image/")};
+        result={ok:true,mediaId,storage:node.name,metadataQueued:mimeType.startsWith("image/"),thumbnailQueued};
       }catch(error){
         await client.send(new DeleteObjectCommand({Bucket:bucket,Key:key})).catch(()=>{});
         await pool.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
