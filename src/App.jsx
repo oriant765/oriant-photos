@@ -36,7 +36,7 @@ async function uploadMediaInChunks(file,token,metadata,onProgress){
   const initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size,mimeType:file.type,...metadata})});
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку файла.');
-  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||8*1024*1024;
+  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||5*1024*1024;
   let transferred=0;
   try{
     for(let start=0,partNumber=1;start<file.size;start+=partSize,partNumber++){
@@ -67,7 +67,7 @@ async function uploadArchiveInChunks(file,token,onProgress){
   const initResponse=await fetch(WORKER_URL+'/archive-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size})});
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку ZIP-архива.');
-  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||8*1024*1024;
+  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||5*1024*1024;
   let transferred=0;
   try{
     for(let start=0,partNumber=1;start<file.size;start+=partSize,partNumber++){
