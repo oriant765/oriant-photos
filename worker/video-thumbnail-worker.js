@@ -104,9 +104,9 @@ async function processJob(job){
   }catch(sampleError){
    console.warn("Multi-frame thumbnail sampling failed; using fallback:",sampleError.message);
   }
-  const names=(await readdir(framesDir)).filter(name=>/^frame-\\d+\\.jpg$/.test(name)).sort();
+  const names=(await readdir(framesDir)).filter(name=>/^frame-\d+\.jpg$/.test(name)).sort();
   if(names.length){
-   const brightness=[...frameLog.matchAll(/lavfi\\.signalstats\\.YAVG=([0-9.]+)/g)].map(match=>Number(match[1]));
+   const brightness=[...frameLog.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g)].map(match=>Number(match[1]));
    let bestIndex=0;
    for(let i=1;i<names.length;i++){
     if((brightness[i]??-1)>(brightness[bestIndex]??-1))bestIndex=i;
