@@ -4,7 +4,7 @@ import ffmpegPath from "ffmpeg-static";
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, mkdir, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import crypto from "node:crypto";
@@ -33,7 +33,7 @@ function runFfmpeg(args){
   let errorText="";
   child.stderr.on("data",chunk=>{errorText=(errorText+chunk.toString()).slice(-5000);});
   child.on("error",reject);
-  child.on("close",code=>code===0?resolve():reject(new Error("FFmpeg exited "+code+": "+errorText)));
+  child.on("close",code=>code===0?resolve(errorText):reject(new Error("FFmpeg exited "+code+": "+errorText)));
  });
 }
 function runFfmpegFromStream(args,inputStream){
@@ -86,18 +86,42 @@ async function processJob(job){
   // so FFmpeg cannot reliably decode them from a stream that is cut off after eight seconds.
   await pipeline(object.Body,createWriteStream(original));
   const duration=Math.max(0,Number(job.duration_seconds)||0);
-  const frameTime=duration>0?Math.max(0,Math.min(5,duration-0.15)):1;
   // Only the first eight seconds are transcoded to 1080p; original upload remains untouched.
   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",original,"-t","8",
    "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
    "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview]);
+
+  // Sample frames across the preview and choose the brightest one. This avoids
+  // black camera startup screens, fades and dark transitions at a fixed timestamp.
+  const framesDir=join(work,"frames");
+  await mkdir(framesDir,{recursive:true});
+  const framePattern=join(framesDir,"frame-%02d.jpg");
+  let frameLog="";
   try{
-   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
-    "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
-  }catch(frameError){
-   // Very short or variable-frame-rate clips may not have a frame at the requested seek position.
-   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",preview,
-    "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+   frameLog=await runFfmpeg(["-hide_banner","-loglevel","info","-y","-i",preview,
+    "-vf","fps=1,scale=480:-2,signalstats,metadata=print",
+    "-frames:v","8","-q:v","3",framePattern]);
+  }catch(sampleError){
+   console.warn("Multi-frame thumbnail sampling failed; using fallback:",sampleError.message);
+  }
+  const names=(await readdir(framesDir)).filter(name=>/^frame-\\d+\\.jpg$/.test(name)).sort();
+  if(names.length){
+   const brightness=[...frameLog.matchAll(/lavfi\\.signalstats\\.YAVG=([0-9.]+)/g)].map(match=>Number(match[1]));
+   let bestIndex=0;
+   for(let i=1;i<names.length;i++){
+    if((brightness[i]??-1)>(brightness[bestIndex]??-1))bestIndex=i;
+   }
+   await pipeline(createReadStream(join(framesDir,names[bestIndex])),createWriteStream(thumbnail));
+  }else{
+   // Very short or variable-frame-rate clips may not yield an fps=1 sample.
+   const frameTime=duration>0?Math.max(0,Math.min(5,duration-0.15)):1;
+   try{
+    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
+     "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+   }catch(frameError){
+    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",preview,
+     "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+   }
   }
   const info=await stat(thumbnail);if(!info.size)throw new Error("FFmpeg generated an empty thumbnail");
   const key="thumbnails/"+job.owner_id+"/"+job.media_id+".jpg";
