@@ -2,7 +2,8 @@ import pg from "pg";
 import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import ffmpegPath from "ffmpeg-static";
 import { spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,16 +78,19 @@ async function processJob(job){
  const node=nodeResult.rows[0];if(!node)throw new Error("Video storage node unavailable");
  const {client,bucket}=clientFor(node);
  const work=await mkdtemp(join(tmpdir(),"oriant-video-thumb-"));
- const preview=join(work,"preview-1080.mp4"),thumbnail=join(work,"thumbnail.jpg");
+ const original=join(work,"original-video"),preview=join(work,"preview-1080.mp4"),thumbnail=join(work,"thumbnail.jpg");
  try{
   const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:job.object_key}));
   if(!object.Body)throw new Error("Original video is empty");
+  // Download to disk first: many camera MP4 files store the moov index at the end,
+  // so FFmpeg cannot reliably decode them from a stream that is cut off after eight seconds.
+  await pipeline(object.Body,createWriteStream(original));
   const duration=Math.max(0,Number(job.duration_seconds)||0);
   const frameTime=duration>0?Math.max(0,Math.min(5,duration-0.15)):1;
-  // Stream the original directly into FFmpeg and stop after eight seconds; only this short preview is transcoded.
-  await runFfmpegFromStream(["-hide_banner","-loglevel","error","-y","-i","pipe:0","-t","8",
+  // Only the first eight seconds are transcoded to 1080p; original upload remains untouched.
+  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",original,"-t","8",
    "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-   "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview],object.Body);
+   "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview]);
   try{
    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
     "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
