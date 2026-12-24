@@ -75,10 +75,10 @@ async function uploadArchiveInChunks(file,token,onProgress){
       let uploaded=false,lastError=null;
       for(let attempt=0;attempt<3&&!uploaded;attempt++){
         try{
-          const response=await uploadWithProgress(WORKER_URL+'/archive-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.(transferred+loaded,file.size));
+          const response=await uploadWithProgress(WORKER_URL+'/archive-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.({loaded:transferred+loaded,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)}));
           const data=await response.json().catch(()=>({}));
           if(!response.ok){const error=new Error(data.error||'Не удалось передать часть '+partNumber+' архива.');if(response.status<500)error.noRetry=true;throw error;}
-          uploaded=true;transferred+=chunk.size;onProgress?.(transferred,file.size);
+          uploaded=true;transferred+=chunk.size;onProgress?.({loaded:transferred,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)});
         }catch(error){lastError=error;if(error.noRetry||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}
       }
       if(!uploaded)throw lastError||new Error('Не удалось передать часть архива.');
@@ -288,7 +288,7 @@ export default function App() {
         } catch(thumbError) { console.warn('Thumbnail generation skipped:',thumbError); }
         done++;
       }catch(e){if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}failed++;setError(e.message||'Ошибка загрузки.');}
-      transferredBytes+=fileTransferred;
+      transferredBytes+=Math.max(fileTransferred,file.size);
       processed++;
       setUploadProgress(Math.round((processed/files.length)*100));
       setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});
