@@ -126,7 +126,7 @@ async function initMediaUpload(req,res,user){
   if(created?.UploadId)await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:key,UploadId:created.UploadId})).catch(()=>{});
   await removeReserved(user,reserved,node,key);throw error;
  }
- return json(res,200,{uploadId,mediaId:reserved,partSize:8*1024*1024});
+ return json(res,200,{uploadId,mediaId:reserved,partSize:5*1024*1024});
 }
 async function uploadMediaPart(req,res,user,url){
  const id=String(url.searchParams.get("id")||""),partNumber=Number(url.searchParams.get("partNumber"));
@@ -226,7 +226,7 @@ async function initArchiveUpload(req,res,user){
   await pool.query("INSERT INTO public.archive_upload_sessions(id,owner_id,storage_node_id,object_key,original_name,file_size_bytes,s3_upload_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
    [id,user.id,node.id,key,fileName,size,created.UploadId]);
  }catch(error){await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:key,UploadId:created.UploadId})).catch(()=>{});throw error;}
- return json(res,200,{uploadId:id,partSize:8*1024*1024,fileName});
+ return json(res,200,{uploadId:id,partSize:5*1024*1024,fileName});
 }
 async function uploadArchivePart(req,res,user,url){
  const id=String(url.searchParams.get("id")||""),partNumber=Number(url.searchParams.get("partNumber"));
@@ -415,7 +415,7 @@ async function handleUpload(req,res,user,purpose){
         const node=n.rows[0];if(!node)throw new Error("Storage node not found");
         const {client,bucket}=clientFor(node);
         const key="thumbnails/"+user.id+"/"+mediaId+".jpg";
-        const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:"image/jpeg"},queueSize:2,partSize:8*1024*1024,leavePartsOnError:false});
+        const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:"image/jpeg"},queueSize:2,partSize:5*1024*1024,leavePartsOnError:false});
         await up.done();
         await pool.query("UPDATE public.media_items SET thumbnail_key=$1,updated_at=now() WHERE id=$2 AND owner_id=$3",[key,mediaId,user.id]);
         result={ok:true,mediaId,purpose:"thumbnail"};
