@@ -7,7 +7,7 @@ import {
   FolderOpen, FileArchive, ChevronLeft, ChevronRight, CheckSquare
 } from 'lucide-react';
 
-const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/+$/,'');
+const WORKER_URL = '/worker';
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 
