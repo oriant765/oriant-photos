@@ -2,11 +2,10 @@ import pg from "pg";
 import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import ffmpegPath from "ffmpeg-static";
 import { spawn } from "node:child_process";
-import { createWriteStream, createReadStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import crypto from "node:crypto";
 
 const {Pool}=pg;
@@ -34,6 +33,18 @@ function runFfmpeg(args){
   child.stderr.on("data",chunk=>{errorText=(errorText+chunk.toString()).slice(-5000);});
   child.on("error",reject);
   child.on("close",code=>code===0?resolve():reject(new Error("FFmpeg exited "+code+": "+errorText)));
+ });
+}
+function runFfmpegFromStream(args,inputStream){
+ return new Promise((resolve,reject)=>{
+  const child=spawn(ffmpegPath,args,{stdio:["pipe","ignore","pipe"]});
+  let errorText="";
+  child.stderr.on("data",chunk=>{errorText=(errorText+chunk.toString()).slice(-5000);});
+  child.on("error",reject);
+  child.on("close",code=>code===0?resolve():reject(new Error("FFmpeg stream transcode exited "+code+": "+errorText)));
+  inputStream.on("error",error=>child.stdin.destroy(error));
+  child.stdin.on("error",error=>{if(error.code!=="EPIPE")console.warn("FFmpeg input stream:",error.message);});
+  inputStream.pipe(child.stdin);
  });
 }
 async function ensureTable(){
@@ -66,17 +77,16 @@ async function processJob(job){
  const node=nodeResult.rows[0];if(!node)throw new Error("Video storage node unavailable");
  const {client,bucket}=clientFor(node);
  const work=await mkdtemp(join(tmpdir(),"oriant-video-thumb-"));
- const source=join(work,"source-video"),preview=join(work,"preview-1080.mp4"),thumbnail=join(work,"thumbnail.jpg");
+ const preview=join(work,"preview-1080.mp4"),thumbnail=join(work,"thumbnail.jpg");
  try{
   const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:job.object_key}));
   if(!object.Body)throw new Error("Original video is empty");
-  await pipeline(object.Body,createWriteStream(source));
   const duration=Math.max(0,Number(job.duration_seconds)||0);
   const frameTime=duration>0?Math.max(0,Math.min(5,duration-0.15)):1;
-  // Transcode only a short opening preview to 1080p; the original is never modified.
-  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",source,"-t","8",
+  // Stream the original directly into FFmpeg and stop after eight seconds; only this short preview is transcoded.
+  await runFfmpegFromStream(["-hide_banner","-loglevel","error","-y","-i","pipe:0","-t","8",
    "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-   "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview]);
+   "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview],object.Body);
   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
    "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
   const info=await stat(thumbnail);if(!info.size)throw new Error("FFmpeg generated an empty thumbnail");
