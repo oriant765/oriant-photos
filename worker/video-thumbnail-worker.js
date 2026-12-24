@@ -1,0 +1,108 @@
+import pg from "pg";
+import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import ffmpegPath from "ffmpeg-static";
+import { spawn } from "node:child_process";
+import { createWriteStream, createReadStream } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import crypto from "node:crypto";
+
+const {Pool}=pg;
+const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:3,idleTimeoutMillis:10000});
+const clients=new Map();
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+function clientFor(node){
+ const suffix=node.name==="Photos 001"?"001":"002";
+ const accessKeyId=process.env["HF_S3_ACCESS_KEY_"+suffix];
+ const secretAccessKey=process.env["HF_S3_SECRET_KEY_"+suffix];
+ if(!accessKeyId||!secretAccessKey)throw new Error("Missing HF S3 credentials for "+node.name);
+ const cacheKey=suffix+":"+accessKeyId;
+ if(!clients.has(cacheKey))clients.set(cacheKey,new S3Client({
+  region:"us-east-1",endpoint:"https://"+String(node.namespace).toLowerCase()+".s3.hf.co",
+  forcePathStyle:true,credentials:{accessKeyId,secretAccessKey},
+  requestChecksumCalculation:"WHEN_REQUIRED",responseChecksumValidation:"WHEN_REQUIRED"
+ }));
+ return {client:clients.get(cacheKey),bucket:node.bucket_name};
+}
+function runFfmpeg(args){
+ return new Promise((resolve,reject)=>{
+  const child=spawn(ffmpegPath,args,{stdio:["ignore","ignore","pipe"]});
+  let errorText="";
+  child.stderr.on("data",chunk=>{errorText=(errorText+chunk.toString()).slice(-5000);});
+  child.on("error",reject);
+  child.on("close",code=>code===0?resolve():reject(new Error("FFmpeg exited "+code+": "+errorText)));
+ });
+}
+async function ensureTable(){
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.video_thumbnail_jobs (
+  id uuid PRIMARY KEY, owner_id uuid NOT NULL, media_id uuid NOT NULL UNIQUE,
+  storage_node_id uuid NOT NULL, object_key text NOT NULL, duration_seconds double precision,
+  status text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0,
+  locked_at timestamptz, last_error text, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+ )`);
+ await pool.query("CREATE INDEX IF NOT EXISTS video_thumbnail_jobs_queue_idx ON public.video_thumbnail_jobs(status,created_at)");
+}
+async function claimJob(){
+ const db=await pool.connect();
+ try{
+  await db.query("BEGIN");
+  const picked=await db.query(`SELECT id FROM public.video_thumbnail_jobs
+   WHERE status='pending' OR (status='processing' AND locked_at < now()-interval '30 minutes')
+   ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`);
+  if(!picked.rows[0]){await db.query("COMMIT");return null;}
+  const result=await db.query(`UPDATE public.video_thumbnail_jobs SET status='processing',
+   locked_at=now(),attempts=attempts+1,updated_at=now(),last_error=NULL
+   WHERE id=$1 RETURNING *`,[picked.rows[0].id]);
+  await db.query("COMMIT");return result.rows[0];
+ }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}
+ finally{db.release();}
+}
+async function processJob(job){
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[job.storage_node_id]);
+ const node=nodeResult.rows[0];if(!node)throw new Error("Video storage node unavailable");
+ const {client,bucket}=clientFor(node);
+ const work=await mkdtemp(join(tmpdir(),"oriant-video-thumb-"));
+ const source=join(work,"source-video"),preview=join(work,"preview-1080.mp4"),thumbnail=join(work,"thumbnail.jpg");
+ try{
+  const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:job.object_key}));
+  if(!object.Body)throw new Error("Original video is empty");
+  await pipeline(object.Body,createWriteStream(source));
+  const duration=Math.max(0,Number(job.duration_seconds)||0);
+  const frameTime=duration>0?Math.max(0,Math.min(5,duration-0.15)):1;
+  // Transcode only a short opening preview to 1080p; the original is never modified.
+  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",source,"-t","8",
+   "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+   "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview]);
+  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
+   "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+  const info=await stat(thumbnail);if(!info.size)throw new Error("FFmpeg generated an empty thumbnail");
+  const key="thumbnails/"+job.owner_id+"/"+job.media_id+".jpg";
+  await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:createReadStream(thumbnail),ContentType:"image/jpeg",ContentLength:info.size,CacheControl:"public, max-age=31536000, immutable"}));
+  await pool.query("UPDATE public.media_items SET thumbnail_key=$1,updated_at=now() WHERE id=$2 AND owner_id=$3",[key,job.media_id,job.owner_id]);
+  await pool.query("UPDATE public.video_thumbnail_jobs SET status='done',locked_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1",[job.id]);
+  console.log("Video thumbnail created:",job.media_id);
+ }finally{await rm(work,{recursive:true,force:true}).catch(()=>{});}
+}
+async function loop(){
+ if(!ffmpegPath)throw new Error("ffmpeg-static binary is unavailable for this platform");
+ await ensureTable();console.log("Oriant Photos video thumbnail worker started");
+ while(true){
+  let job;
+  try{job=await claimJob();}
+  catch(error){console.error("Thumbnail queue claim failed:",error?.message||error);await sleep(5000);continue;}
+  if(!job){await sleep(2000);continue;}
+  try{await processJob(job);}
+  catch(error){
+   console.error("Video thumbnail job failed:",job.media_id,error?.stack||error);
+   const terminal=Number(job.attempts)>=4;
+   await pool.query("UPDATE public.video_thumbnail_jobs SET status=$1,locked_at=NULL,last_error=$2,updated_at=now() WHERE id=$3",
+    [terminal?"failed":"pending",String(error?.message||error).slice(0,1000),job.id]).catch(()=>{});
+   await sleep(1000);
+  }
+ }
+}
+loop().catch(error=>{console.error(error);process.exit(1);});
