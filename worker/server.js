@@ -370,6 +370,47 @@ async function handleUpload(req,res,user,purpose){
   req.pipe(busboy);
 }
 
+async function handleMediaProxy(req,res,url){
+ const mediaId=String(url.searchParams.get("mediaId")||"");
+ const kind=String(url.searchParams.get("kind")||"");
+ const expires=Number(url.searchParams.get("exp"));
+ const signature=String(url.searchParams.get("sig")||"");
+ if(!/^[0-9a-f-]{36}$/i.test(mediaId)||!["original","thumbnail"].includes(kind)||!Number.isInteger(expires)||expires<=Math.floor(Date.now()/1000)||expires>Math.floor(Date.now()/1000)+1900||!/^[a-f0-9]{64}$/i.test(signature)){
+  return json(res,403,{error:"Invalid or expired media link"});
+ }
+ const payload=[ "00000000-0000-4000-8000-000000000001",mediaId,kind,expires ].join(":");
+ const expected=crypto.createHmac("sha256",process.env.ORIANT_PHOTOS_PASSWORD||"").update(payload).digest();
+ const supplied=Buffer.from(signature,"hex");
+ if(supplied.length!==expected.length||!crypto.timingSafeEqual(supplied,expected))return json(res,403,{error:"Invalid media signature"});
+ const found=await pool.query(
+  "SELECT id,owner_id,storage_node_id,object_key,thumbnail_key,original_name,mime_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL AND status='ready'",
+  [mediaId,"00000000-0000-4000-8000-000000000001"]
+ );
+ const row=found.rows[0];
+ if(!row)return json(res,404,{error:"Media not found"});
+ const key=kind==="thumbnail"?row.thumbnail_key:row.object_key;
+ if(!key)return json(res,404,{error:"Media preview not found"});
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[row.storage_node_id]);
+ const node=nodeResult.rows[0];if(!node)return json(res,503,{error:"Storage unavailable"});
+ const {client,bucket}=clientFor(node);
+ const range=String(req.headers.range||"");
+ const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:key,...(range?{Range:range}:{})}));
+ const headers={
+  "Content-Type":kind==="thumbnail"?"image/jpeg":(row.mime_type||"application/octet-stream"),
+  "Cache-Control":"private, max-age=300",
+  "Accept-Ranges":"bytes",
+  "X-Content-Type-Options":"nosniff"
+ };
+ if(object.ContentLength!==undefined)headers["Content-Length"]=String(object.ContentLength);
+ if(object.ContentRange)headers["Content-Range"]=object.ContentRange;
+ if(object.ETag)headers.ETag=object.ETag;
+ res.writeHead(object.ContentRange?206:200,headers);
+ if(req.method==="HEAD"){object.Body?.destroy?.();return res.end();}
+ if(!object.Body)return res.end();
+ object.Body.on("error",error=>{console.error("Media proxy stream failed:",error?.message||error);res.destroy(error);});
+ object.Body.pipe(res);
+}
+
 const server=http.createServer(async(req,res)=>{
   cors(req,res);
   if(req.method==="OPTIONS"){res.writeHead(204);return res.end();}
@@ -380,6 +421,7 @@ const server=http.createServer(async(req,res)=>{
     storage001Configured:!!(process.env.HF_S3_ACCESS_KEY_001&&process.env.HF_S3_SECRET_KEY_001),
     storage002Configured:!!(process.env.HF_S3_ACCESS_KEY_002&&process.env.HF_S3_SECRET_KEY_002)
   });
+  if((req.method==="GET"||req.method==="HEAD")&&url.pathname==="/media-proxy"){try{return await handleMediaProxy(req,res,url);}catch(error){console.error("Media proxy error:",error?.stack||error);if(!res.headersSent)return json(res,error.$metadata?.httpStatusCode||500,{error:"Could not load media"});res.destroy(error);return;}}
   if(req.method==="GET"&&url.pathname==="/archive-job"){try{const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});return await getArchiveJob(req,res,user,url);}catch(error){console.error(error);return json(res,500,{error:"Could not read archive status"});}}
   if(req.method!=="POST"||!["/upload","/thumbnail","/upload-archive","/archive-upload/init","/archive-upload/part","/archive-upload/complete","/archive-upload/abort"].includes(url.pathname))return json(res,404,{error:"Not found"});
   try{
