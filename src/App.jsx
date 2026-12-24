@@ -286,9 +286,14 @@ export default function App() {
         setUploadText('Загрузка частями: '+file.name);
         const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer);
         mediaId=created.mediaId;
-        setUploadText('Создание миниатюры: '+file.name);
+        const highResolutionVideo=file.type.startsWith('video/')&&(Number(meta.width)>1920||Number(meta.height)>1080);
+        if(highResolutionVideo){
+          setUploadText('Видео загружено. Миниатюра готовится в фоне: '+file.name);
+        } else {
+          setUploadText('Создание миниатюры: '+file.name);
+        }
         try {
-          const thumb=await makeThumbnail(file,file.type.startsWith('video/'));
+          const thumb=highResolutionVideo?null:await makeThumbnail(file,file.type.startsWith('video/'));
           if(thumb){
             const thumbForm=new FormData();
             thumbForm.append('media_id',mediaId);
