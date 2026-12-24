@@ -209,6 +209,7 @@ export default function App() {
     finally{if(requestId===loadRequestRef.current)setLoading(false);}
   },[token,view,type,page,api]);
   useEffect(()=>{load()},[load]);
+  useEffect(()=>{window.scrollTo({top:0,behavior:'smooth'});},[page]);
 
   const refresh=()=>load();
   const pageCount=Math.max(1,Math.ceil(totalItems/LIBRARY_PAGE_SIZE));
