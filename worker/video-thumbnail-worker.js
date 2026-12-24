@@ -87,8 +87,14 @@ async function processJob(job){
   await runFfmpegFromStream(["-hide_banner","-loglevel","error","-y","-i","pipe:0","-t","8",
    "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
    "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview],object.Body);
-  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
-   "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+  try{
+   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
+    "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+  }catch(frameError){
+   // Very short or variable-frame-rate clips may not have a frame at the requested seek position.
+   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",preview,
+    "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
+  }
   const info=await stat(thumbnail);if(!info.size)throw new Error("FFmpeg generated an empty thumbnail");
   const key="thumbnails/"+job.owner_id+"/"+job.media_id+".jpg";
   await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:createReadStream(thumbnail),ContentType:"image/jpeg",ContentLength:info.size,CacheControl:"public, max-age=31536000, immutable"}));
