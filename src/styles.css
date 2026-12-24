@@ -118,11 +118,11 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .photo-transfer-head h3{margin:4px 0 0;overflow-wrap:anywhere;font-size:12px;color:var(--ink)}
 .photo-transfer-head>strong{font:800 23px Manrope,sans-serif;color:var(--teal-dark)}
 .photo-transfer-track{height:10px;margin-top:20px}
-.photo-transfer-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
+.photo-transfer-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}
 .photo-transfer-stats>div{display:grid;gap:5px;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .photo-transfer-stats span{font-size:9px;color:var(--muted)}
-.photo-transfer-stats b{font:700 13px Manrope,sans-serif;color:var(--ink)}
-.photo-transfer-caption{margin-top:13px;text-align:right;font-size:10px;color:var(--muted)}
+.photo-transfer-stats b{font:700 13px Manrope,sans-serif;color:var(--ink);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.photo-transfer-caption{margin-top:13px;text-align:left;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
 .photo-transfer-foot{display:flex;align-items:center;gap:8px;margin-top:17px;padding-top:14px;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}
 .photo-upload-result{display:flex;align-items:center;gap:12px;margin-top:16px;padding:15px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
 .photo-result-icon{width:35px;height:35px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--surface);color:var(--teal-dark)}
