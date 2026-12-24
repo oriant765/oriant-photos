@@ -44,10 +44,10 @@ async function uploadMediaInChunks(file,token,metadata,onProgress){
       let uploaded=false,lastError=null;
       for(let attempt=0;attempt<3&&!uploaded;attempt++){
         try{
-          const response=await uploadWithProgress(WORKER_URL+'/media-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.(transferred+loaded,file.size));
+          const response=await uploadWithProgress(WORKER_URL+'/media-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.({loaded:transferred+loaded,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)}));
           const data=await response.json().catch(()=>({}));
           if(!response.ok){const error=new Error(data.error||'Не удалось передать часть '+partNumber+' файла.');if(response.status<500&&response.status!==408&&response.status!==429)error.noRetry=true;throw error;}
-          uploaded=true;transferred+=chunk.size;onProgress?.(transferred,file.size);
+          uploaded=true;transferred+=chunk.size;onProgress?.({loaded:transferred,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)});
         }catch(error){lastError=error;if(error.noRetry||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,800*(attempt+1)));}
       }
       if(!uploaded)throw lastError||new Error('Не удалось передать часть файла.');
@@ -229,11 +229,12 @@ export default function App() {
     if(files.length>500){setError('За одну загрузку можно выбрать не более 500 файлов. Сейчас выбрано: '+files.length+'.');return;}
     setActiveTab('upload');setUploadSummary(null);setUploading(true);setUploadProgress(0);setError('');
     const totalBytes=files.reduce((sum,file)=>sum+(Number(file.size)||0),0);let transferredBytes=0;
-    setUploadTransfer({loaded:0,total:totalBytes});
+    setUploadTransfer({loaded:0,total:totalBytes,currentFile:files[0]?.name||'',fileLoaded:0,fileTotal:files[0]?.size||0,partNumber:0,partCount:0});
     let done=0,failed=0,skipped=0,ignored=0,processed=0;
     for(const file of files){
       let mediaId=null,fileTransferred=0;
-      const reportTransfer=(loaded,total)=>{fileTransferred=total>0?Math.min(file.size,loaded/total*file.size):Math.min(file.size,loaded);setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes+fileTransferred),total:totalBytes});};
+      setUploadTransfer(current=>({...current,currentFile:file.name,fileLoaded:0,fileTotal:file.size,partNumber:0,partCount:0}));
+      const reportTransfer=({loaded=0,partNumber=0,partCount=0})=>{fileTransferred=Math.min(file.size,Number(loaded)||0);setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes+fileTransferred),total:totalBytes,currentFile:file.name,fileLoaded:fileTransferred,fileTotal:file.size,partNumber,partCount});};
       try{
         const isZip=file.name.toLowerCase().endsWith('.zip');
         const maxSize=(isZip?25:5)*1024**3;
@@ -261,8 +262,8 @@ export default function App() {
         setUploadText('Проверка дубликата: '+file.name);
         const duplicateCheck=await api('check-duplicates',{fileNames:[file.name]});
         if((duplicateCheck.duplicates||[]).length){
-          skipped++;processed++;setUploadProgress(Math.round(processed/files.length*100));
-          setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});
+          skipped++;fileTransferred=file.size;transferredBytes+=file.size;processed++;setUploadProgress(Math.round(processed/files.length*100));
+          setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes,currentFile:file.name,fileLoaded:file.size,fileTotal:file.size,partNumber:0,partCount:0});
           continue;
         }
         setUploadText('Подготовка: '+file.name);
@@ -405,7 +406,8 @@ export default function App() {
   const storageCapacity=(stats?.storages||[]).reduce((sum,s)=>sum+Number(s.capacity_bytes||0),0);
   const storageRemaining=(stats?.storages||[]).reduce((sum,s)=>sum+Number(s.remaining_bytes||0),0);
   const transferPercent=uploadTransfer?.total?Math.min(100,Math.round(uploadTransfer.loaded/uploadTransfer.total*100)):uploadProgress;
-  const transferRemaining=Math.max(0,Number(uploadTransfer?.total||0)-Number(uploadTransfer?.loaded||0));
+  const currentFilePercent=uploadTransfer?.fileTotal?Math.min(100,Math.round((uploadTransfer.fileLoaded||0)/uploadTransfer.fileTotal*100)):0;
+  
 
   if(authLoading)return <div className="loading-screen"><Aperture/><span>Загружаем Oriant Photos…</span></div>;
   if(!session)return <div className="auth-page"><div className="auth-card"><a className="brand" href="/"><span className="brand-mark"><Aperture/></span><span>ORIANT <b>PHOTOS</b></span></a><div className="auth-hero"><span className="eyebrow"><span className="live-dot"/> ЛИЧНЫЙ ФОТОАРХИВ</span><h1>Ваши моменты.<br/><em>Всегда рядом.</em></h1><p>Фотографии и видео в одном месте, аккуратно разложенные по датам съёмки.</p></div><form className="login-form" onSubmit={signIn}><label htmlFor="password">Пароль доступа</label><input id="password" type="password" autoComplete="current-password" required placeholder="Введите пароль" value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary-button" type="submit">Войти <ArrowUpRight size={17}/></button>{authError&&<div className="inline-error"><AlertCircle size={15}/>{authError}</div>}<small>Закрытый личный фотоархив. Доступ только по паролю.</small></form><div className="auth-foot"><button className="theme-button" onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={16}/>:<Sun size={16}/>} {theme==='light'?'Тёмная тема':'Светлая тема'}</button><span>Ваш архив остаётся личным</span></div></div></div>
@@ -430,7 +432,7 @@ export default function App() {
     </section>}
     {activeTab==='upload'&&<section className="photo-panel photo-upload-panel tab-panel">
       <div className="photo-panel-heading"><div><div className="photo-step">02 / ДОБАВЛЕНИЕ ФАЙЛОВ</div><h2>Загрузить в архив</h2><p>Выбери отдельные фото и видео или целый ZIP-архив.</p></div><div className="photo-panel-heading-icon"><CloudUpload size={21}/></div></div>
-      {!uploading?<div className="photo-dropzone" onDragOver={e=>{e.preventDefault();e.currentTarget.classList.add('dragging')}} onDragLeave={e=>e.currentTarget.classList.remove('dragging')} onDrop={e=>{e.preventDefault();e.currentTarget.classList.remove('dragging');uploadFiles(e.dataTransfer.files)}}><div className="photo-drop-icon"><FolderOpen size={27}/></div><h3>Перетащи файлы сюда</h3><p>Можно выбрать до 500 фотографий и видео за один раз или один ZIP-архив. Архив автоматически распакуется на сервере.</p><div className="photo-picker-actions"><button className="photo-primary-btn" onClick={()=>inputRef.current?.click()}><Images size={16}/> Выбрать фото и видео</button><button className="photo-secondary-btn" onClick={()=>zipInputRef.current?.click()}><FileArchive size={16}/> Выбрать ZIP-архив</button></div><span className="photo-upload-hint">До 500 фото и видео за раз · ZIP-архивы до 25 ГБ · фото и видео до 5 ГБ каждый</span></div>:<div className="photo-transfer-card"><div className="photo-transfer-head"><div className="photo-transfer-icon"><LoaderCircle className="spin" size={22}/></div><div><span>ИДЁТ ЗАГРУЗКА</span><h3>{uploadText||'Передача файлов на сервер'}</h3></div><strong>{transferPercent}%</strong></div><div className="photo-transfer-track"><i style={{width:transferPercent+'%'}}/></div><div className="photo-transfer-stats"><div><span>Загружено</span><b>{formatBytes(uploadTransfer?.loaded||0)}</b></div><div><span>Осталось</span><b>{formatBytes(transferRemaining)}</b></div><div><span>Общий объём</span><b>{formatBytes(uploadTransfer?.total||0)}</b></div></div><div className="photo-transfer-caption">{transferPercent}% от общего объёма выбранных файлов{uploadTransfer?.total>0&&transferRemaining===0?' · передача завершена, ожидаем обработку':''}</div><div className="photo-transfer-foot"><span className="photo-status-dot"/> Не закрывай страницу, пока идёт обработка.</div></div>}
+      {!uploading?<div className="photo-dropzone" onDragOver={e=>{e.preventDefault();e.currentTarget.classList.add('dragging')}} onDragLeave={e=>e.currentTarget.classList.remove('dragging')} onDrop={e=>{e.preventDefault();e.currentTarget.classList.remove('dragging');uploadFiles(e.dataTransfer.files)}}><div className="photo-drop-icon"><FolderOpen size={27}/></div><h3>Перетащи файлы сюда</h3><p>Можно выбрать до 500 фотографий и видео за один раз или один ZIP-архив. Архив автоматически распакуется на сервере.</p><div className="photo-picker-actions"><button className="photo-primary-btn" onClick={()=>inputRef.current?.click()}><Images size={16}/> Выбрать фото и видео</button><button className="photo-secondary-btn" onClick={()=>zipInputRef.current?.click()}><FileArchive size={16}/> Выбрать ZIP-архив</button></div><span className="photo-upload-hint">До 500 фото и видео за раз · ZIP-архивы до 25 ГБ · фото и видео до 5 ГБ каждый</span></div>:<div className="photo-transfer-card"><div className="photo-transfer-head"><div className="photo-transfer-icon"><LoaderCircle className="spin" size={22}/></div><div><span>ИДЁТ ЗАГРУЗКА</span><h3>{uploadText||'Передача файлов на сервер'}</h3></div><strong>{transferPercent}%</strong></div><div className="photo-transfer-track"><i style={{width:transferPercent+'%'}}/></div><div className="photo-transfer-stats"><div><span>Учтено в прогрессе</span><b>{formatBytes(uploadTransfer?.loaded||0)}</b></div><div><span>Текущий файл</span><b>{formatBytes(uploadTransfer?.fileLoaded||0)} / {formatBytes(uploadTransfer?.fileTotal||0)}</b></div><div><span>Общий объём</span><b>{formatBytes(uploadTransfer?.total||0)}</b></div></div><div className="photo-transfer-caption">{uploadTransfer?.partCount?("Часть "+(uploadTransfer.partNumber||1)+" из "+uploadTransfer.partCount+" · "+currentFilePercent+"% файла"):"Подготовка файла"} · {transferPercent}% общего объёма</div><div className="photo-transfer-foot"><span className="photo-status-dot"/> Не закрывай страницу, пока идёт обработка.</div></div>}
       {!uploading&&uploadSummary&&<div className="photo-upload-result"><div className="photo-result-icon"><Check size={21}/></div><div><h3>Последняя загрузка завершена</h3><p>Добавлено: {uploadSummary.done} · дубликаты: {uploadSummary.skipped} · ошибки: {uploadSummary.failed}{uploadSummary.ignored?' · пропущено: '+uploadSummary.ignored:''}</p></div></div>}
       <div className="photo-upload-bottom"><span><HardDrive size={15}/> Свободно: <b>{formatBytes(storageRemaining)}</b></span><span>Файлы хранятся приватно</span></div>
     </section>}
