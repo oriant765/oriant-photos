@@ -219,7 +219,7 @@ export default async function handler(req, res) {
       );
       if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
       const row = media.rows[0];
-      const url = mediaProxyUrl(user.id, row.id, "original");
+      const url = mediaProxyUrl(user.id, row.id, "download");
       return send(res,200,{url, fileName:row.original_name});
     }
 
