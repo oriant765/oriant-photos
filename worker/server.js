@@ -155,7 +155,7 @@ async function ensureVideoThumbnailJobsTable(){
  )`);
  await pool.query("CREATE INDEX IF NOT EXISTS video_thumbnail_jobs_queue_idx ON public.video_thumbnail_jobs(status,created_at)");
 }
-async function enqueueVideoThumbnailJob(ownerId,mediaId,node,key,duration){
+async function enqueueVideoThumbnailJob(ownerId,mediaId,node,key,width,height,duration){
  await ensureVideoThumbnailJobsTable();
  await pool.query("INSERT INTO public.video_thumbnail_jobs(id,owner_id,media_id,storage_node_id,object_key,duration_seconds) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
  [crypto.randomUUID(),ownerId,mediaId,node.id,key,Number(duration)||null]);
@@ -462,7 +462,7 @@ async function handleUpload(req,res,user,purpose){
         await up.done();
         if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,fields.last_modified?new Date(Number(fields.last_modified)).toISOString():null);
         let thumbnailQueued=false;
-        if(mimeType.startsWith("video/")&&(Number(fields.width)>1920||Number(fields.height)>1080)){
+        if(mimeType.startsWith("video/")&&Math.max(Number(fields.width)||0,Number(fields.height)||0)>1920){
           try{await enqueueVideoThumbnailJob(user.id,mediaId,node,key,fields.width,fields.height,fields.duration);thumbnailQueued=true;}
           catch(error){console.error("Could not enqueue HD video thumbnail:",mediaId,error?.message||error);}
         }
