@@ -133,20 +133,25 @@ async function processJob(job){
 }
 async function loop(){
  if(!ffmpegPath)throw new Error("ffmpeg-static binary is unavailable for this platform");
- await ensureTable();console.log("Oriant Photos video thumbnail worker started");
- while(true){
-  let job;
-  try{job=await claimJob();}
-  catch(error){console.error("Thumbnail queue claim failed:",error?.message||error);await sleep(5000);continue;}
-  if(!job){await sleep(2000);continue;}
-  try{await processJob(job);}
-  catch(error){
-   console.error("Video thumbnail job failed:",job.media_id,error?.stack||error);
-   const terminal=Number(job.attempts)>=4;
-   await pool.query("UPDATE public.video_thumbnail_jobs SET status=$1,locked_at=NULL,last_error=$2,updated_at=now() WHERE id=$3",
-    [terminal?"failed":"pending",String(error?.message||error).slice(0,1000),job.id]).catch(()=>{});
-   await sleep(1000);
+ await ensureTable();console.log("Oriant Photos video thumbnail batch started");
+ let processed=0;
+ try{
+  while(true){
+   let job;
+   try{job=await claimJob();}
+   catch(error){console.error("Thumbnail queue claim failed:",error?.message||error);throw error;}
+   if(!job)break;
+   try{await processJob(job);processed++;}
+   catch(error){
+    console.error("Video thumbnail job failed:",job.media_id,error?.stack||error);
+    const terminal=Number(job.attempts)>=4;
+    await pool.query("UPDATE public.video_thumbnail_jobs SET status=$1,locked_at=NULL,last_error=$2,updated_at=now() WHERE id=$3",
+     [terminal?"failed":"pending",String(error?.message||error).slice(0,1000),job.id]).catch(()=>{});
+   }
   }
+  console.log("Video thumbnail batch finished; processed:",processed);
+ }finally{
+  await pool.end().catch(()=>{});
  }
 }
-loop().catch(error=>{console.error(error);process.exit(1);});
+loop().catch(error=>{console.error("Video thumbnail batch failed:",error);process.exit(1);});
