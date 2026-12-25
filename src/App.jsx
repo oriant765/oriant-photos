@@ -261,10 +261,18 @@ export default function App() {
     const files=Array.from(fileList||[]);if(!files.length||!token)return;
     if(files.length>500){setError('За одну загрузку можно выбрать не более 500 файлов. Сейчас выбрано: '+files.length+'.');return;}
     setActiveTab('upload');setUploadSummary(null);setUploading(true);setUploadProgress(0);setError('');
-    const totalBytes=files.reduce((sum,file)=>sum+(Number(file.size)||0),0);let transferredBytes=0;
+    const totalBytes=files.reduce((sum,file)=>sum+(Number(file.size)||0),0);
+    let completedBytes=0,processed=0,done=0,failed=0,skipped=0,ignored=0,nextIndex=0,activeCount=0;
+    const progressByFile=new Map(),duplicateNames=new Set();
     setUploadTransfer({loaded:0,total:totalBytes,currentFile:files[0]?.name||'',fileLoaded:0,fileTotal:files[0]?.size||0,partNumber:0,partCount:0});
-    let done=0,failed=0,skipped=0,ignored=0,processed=0;
-    const duplicateNames=new Set();
+    const updateTransfer=(index,file,loaded,partNumber=0,partCount=0)=>{
+      progressByFile.set(index,Math.max(0,Math.min(file.size,Number(loaded)||0)));
+      let loadedTotal=completedBytes;for(const value of progressByFile.values())loadedTotal+=value;
+      setUploadTransfer({loaded:Math.min(totalBytes,loadedTotal),total:totalBytes,currentFile:file.name,fileLoaded:progressByFile.get(index)||0,fileTotal:file.size,partNumber,partCount});
+    };
+    const updateStage=(message)=>{
+      setUploadText(activeCount>1?'Одновременно загружаются '+activeCount+' файла · '+message:message);
+    };
     try{
       const eligibleNames=files.filter(file=>file.type.startsWith('image/')||file.type.startsWith('video/')).map(file=>file.name);
       if(eligibleNames.length){
@@ -277,19 +285,22 @@ export default function App() {
       setUploading(false);
       return;
     }
-    for(const file of files){
-      let mediaId=null,fileTransferred=0;
-      setUploadTransfer(current=>({...current,currentFile:file.name,fileLoaded:0,fileTotal:file.size,partNumber:0,partCount:0}));
-      const reportTransfer=({loaded=0,partNumber=0,partCount=0})=>{fileTransferred=Math.min(file.size,Number(loaded)||0);setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes+fileTransferred),total:totalBytes,currentFile:file.name,fileLoaded:fileTransferred,fileTotal:file.size,partNumber,partCount});};
+    const processFile=async(index)=>{
+      const file=files[index];let mediaId=null,fileTransferred=0;
+      activeCount++;
+      const reportTransfer=({loaded=0,partNumber=0,partCount=0})=>{
+        fileTransferred=Math.min(file.size,Number(loaded)||0);
+        updateTransfer(index,file,fileTransferred,partNumber,partCount);
+      };
       try{
         const isZip=file.name.toLowerCase().endsWith('.zip');
         const maxSize=(isZip?25:5)*1024**3;
         if(file.size>maxSize)throw new Error(file.name+': файл больше '+(isZip?'25 ГБ':'5 ГБ')+'.');
-        if(file.name.toLowerCase().endsWith('.zip')){
+        if(isZip){
           if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
-          setUploadText('Передача ZIP-архива частями: '+file.name);
+          updateStage('Передача ZIP-архива: '+file.name);
           const archiveResult=await uploadArchiveInChunks(file,token,reportTransfer);
-          setUploadText('Архив загружен. Отдельный воркер распаковывает: '+file.name);
+          updateStage('Архив загружен, идёт распаковка: '+file.name);
           let jobStatus=null;
           for(let attempt=0;attempt<360;attempt++){
             await new Promise(resolve=>setTimeout(resolve,2000));
@@ -298,31 +309,25 @@ export default function App() {
             if(!statusResponse.ok)throw new Error(statusData.error||'Не удалось проверить статус распаковки.');
             if(statusData.status==='completed'){jobStatus=statusData;break;}
             if(statusData.status==='failed')throw new Error(statusData.error||'Отдельный воркер не смог распаковать архив.');
-            setUploadText('Воркер распаковывает архив: '+file.name+' · '+(attempt+1)*2+' сек.');
+            updateStage('Воркер распаковывает архив: '+file.name+' · '+(attempt+1)*2+' сек.');
           }
           if(!jobStatus)throw new Error('Архив принят сервером и продолжает обрабатываться. Его можно проверить позже в библиотеке.');
           done+=Number(jobStatus.result?.uploaded||0);skipped+=Number(jobStatus.result?.skipped||0);failed+=Number(jobStatus.result?.failed||0);ignored+=Number(jobStatus.result?.ignored||0);
-          transferredBytes+=fileTransferred;processed++;setUploadProgress(Math.round(processed/files.length*100));setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});continue;
+          return;
         }
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
-        if(duplicateNames.has(file.name.normalize('NFKC').replace(/[^\\p{L}\\p{N}._-]+/gu,'_').slice(0,140).toLowerCase())){
-          skipped++;fileTransferred=file.size;transferredBytes+=file.size;processed++;setUploadProgress(Math.round(processed/files.length*100));
-          setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes,currentFile:file.name,fileLoaded:file.size,fileTotal:file.size,partNumber:0,partCount:0});
-          continue;
+        if(duplicateNames.has(file.name.normalize('NFKC').replace(/[^\p{L}\p{N}._-]+/gu,'_').slice(0,140).toLowerCase())){
+          skipped++;fileTransferred=file.size;return;
         }
-        setUploadText('Подготовка: '+file.name);
+        updateStage('Подготовка: '+file.name);
         const meta=await readFileMetadata(file);
         if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
-        setUploadText('Загрузка частями: '+file.name);
+        updateStage('Загрузка частями: '+file.name);
         const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer);
         mediaId=created.mediaId;
         const highResolutionVideo=file.type.startsWith('video/')&&created.thumbnailQueued===true;
-        if(highResolutionVideo){
-          setUploadText('Видео загружено. Миниатюра готовится в фоне: '+file.name);
-        } else {
-          setUploadText('Создание миниатюры: '+file.name);
-        }
-        try {
+        updateStage((highResolutionVideo?'Видео загружено, миниатюра готовится в фоне: ':'Создание миниатюры: ')+file.name);
+        try{
           const thumb=highResolutionVideo?null:await makeThumbnail(file,file.type.startsWith('video/'));
           if(thumb){
             const thumbForm=new FormData();
@@ -334,14 +339,29 @@ export default function App() {
             const thumbResponse=await fetch(WORKER_URL+'/thumbnail',{method:'POST',headers:{Authorization:'Bearer '+token},body:thumbForm});
             if(!thumbResponse.ok)throw new Error('Не удалось сохранить миниатюру.');
           }
-        } catch(thumbError) { console.warn('Thumbnail generation skipped:',thumbError); }
+        }catch(thumbError){console.warn('Thumbnail generation skipped:',thumbError);}
         done++;
-      }catch(e){if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}failed++;setError(e.message||'Ошибка загрузки.');}
-      transferredBytes+=Math.max(fileTransferred,file.size);
-      processed++;
-      setUploadProgress(Math.round((processed/files.length)*100));
-      setUploadTransfer({loaded:Math.min(totalBytes,transferredBytes),total:totalBytes});
-    }
+      }catch(e){
+        if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}
+        failed++;setError(e.message||'Ошибка загрузки.');
+      }finally{
+        completedBytes+=file.size;
+        progressByFile.delete(index);
+        processed++;
+        activeCount--;
+        let loadedTotal=completedBytes;for(const value of progressByFile.values())loadedTotal+=value;
+        setUploadProgress(Math.round(processed/files.length*100));
+        setUploadTransfer({loaded:Math.min(totalBytes,loadedTotal),total:totalBytes,currentFile:file.name,fileLoaded:file.size,fileTotal:file.size,partNumber:0,partCount:0});
+      }
+    };
+    const worker=async()=>{
+      while(true){
+        const index=nextIndex++;
+        if(index>=files.length)return;
+        await processFile(index);
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(2,files.length)},()=>worker()));
     setUploading(false);setUploadText('');setUploadSummary({done,skipped,failed,ignored,total:files.length});
     if(done||skipped||failed||ignored)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(ignored?' · неподдерживаемых: '+ignored:'')+(failed?' · ошибок: '+failed:''));
     await load();
