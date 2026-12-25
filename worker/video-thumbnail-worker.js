@@ -130,7 +130,7 @@ async function processJob(job){
   if(!previewInfo.size)throw new Error("FFmpeg generated an empty 1080p preview");
   const previewKey="previews/"+job.owner_id+"/"+job.media_id+"-1080.mp4";
   await client.send(new PutObjectCommand({Bucket:bucket,Key:previewKey,Body:createReadStream(preview),ContentType:"video/mp4",ContentLength:previewInfo.size,CacheControl:"private, max-age=31536000, immutable"}));
-  await pool.query("UPDATE public.media_items SET thumbnail_key=$1,preview_key=$2,updated_at=now() WHERE id=$3 AND owner_id=$4",[key,previewKey,job.media_id,job.owner_id]);
+  await pool.query("UPDATE public.media_items SET thumbnail_key=$1,preview_key=$2,preview_size_bytes=$3,updated_at=now() WHERE id=$4 AND owner_id=$5",[key,previewKey,previewInfo.size,job.media_id,job.owner_id]);
   await pool.query("UPDATE public.video_thumbnail_jobs SET status='done',locked_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1",[job.id]);
   console.log("Video thumbnail created:",job.media_id);
  }finally{await rm(work,{recursive:true,force:true}).catch(()=>{});}
