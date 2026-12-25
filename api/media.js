@@ -71,7 +71,7 @@ export default async function handler(req, res) {
       const q = String(req.query.q || "").slice(0, 160);
       const type = String(req.query.type || "");
       const params = [user.id];
-      let where = "owner_id=$1";
+      let where = "owner_id=$1 AND status='ready'";
       if (view === "trash") where += " AND deleted_at IS NOT NULL";
       else {
         where += " AND deleted_at IS NULL";
@@ -200,7 +200,7 @@ export default async function handler(req, res) {
       const names = Array.isArray(body.fileNames) ? [...new Set(body.fileNames.map(name => safeName(name).toLowerCase()))].slice(0,500) : [];
       if (!names.length) return send(res,200,{duplicates:[]});
       const result = await db.query(
-        "SELECT lower(original_name) AS name FROM public.media_items WHERE owner_id=$1 AND deleted_at IS NULL AND lower(original_name)=ANY($2::text[])",
+        "SELECT lower(original_name) AS name FROM public.media_items WHERE owner_id=$1 AND deleted_at IS NULL AND status='ready' AND lower(original_name)=ANY($2::text[])",
         [user.id,names]
       );
       return send(res,200,{duplicates:result.rows.map(row=>row.name)});
@@ -396,7 +396,7 @@ export default async function handler(req, res) {
 
     if (action === "stats") {
       const result = await db.query(
-        `SELECT n.name,(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS used_bytes,
+        `SELECT n.name,(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0))::bigint AS used_bytes,
          (100::bigint * 1024 * 1024 * 1024) AS capacity_bytes,
          GREATEST(0::bigint,(100::bigint * 1024 * 1024 * 1024)-(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)))::bigint AS remaining_bytes,
          COUNT(m.id) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS file_count
@@ -405,7 +405,7 @@ export default async function handler(req, res) {
         [user.id]
       );
       const totals = await db.query(
-        "SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='ready')::int AS total_files,COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)::bigint AS original_bytes,COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL),0)::bigint AS preview_bytes,(COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)+COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL),0))::bigint AS total_bytes FROM public.media_items WHERE owner_id=$1",
+        "SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='ready')::int AS total_files,COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL AND status='ready'),0)::bigint AS original_bytes,COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL AND status='ready'),0)::bigint AS preview_bytes,(COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)+COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL),0))::bigint AS total_bytes FROM public.media_items WHERE owner_id=$1",
         [user.id]
       );
       return send(res,200,{storages:result.rows,totals:totals.rows[0]});
