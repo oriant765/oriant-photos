@@ -4,7 +4,7 @@ import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Upload,
   CloudUpload, HardDrive, Download, Sun, Moon, LogOut, LoaderCircle, X,
   ImagePlus, RefreshCw, Check, AlertCircle, Film, RotateCcw, ArrowUpRight,
-  FolderOpen, FileArchive, ChevronLeft, ChevronRight, CheckSquare, FolderPlus, Folder, Link2, Copy, ExternalLink
+  FolderOpen, FileArchive, ChevronLeft, ChevronRight, CheckSquare, FolderPlus, Folder, Link2, Copy, ExternalLink, Pencil
 } from 'lucide-react';
 
 const WORKER_URL = '/worker';
