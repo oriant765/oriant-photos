@@ -32,27 +32,58 @@ function uploadWithProgress(url,form,token,onProgress){
 }
 
 
+async function uploadMultipartParts({file,token,uploadId,partSize,endpoint,onProgress,errorLabel,retryDelay=800}){
+  const partCount=Math.ceil(file.size/partSize);
+  const progressByPart=new Map();
+  let nextPart=1,fatalError=null;
+  const report=(partNumber,loaded)=>{
+    progressByPart.set(partNumber,Math.max(0,Math.min(file.size-(partNumber-1)*partSize,Number(loaded)||0)));
+    let loadedTotal=0;for(const value of progressByPart.values())loadedTotal+=value;
+    onProgress?.({loaded:Math.min(file.size,loadedTotal),total:file.size,partNumber,partCount});
+  };
+  const uploadOne=async(partNumber)=>{
+    const start=(partNumber-1)*partSize;
+    const chunk=file.slice(start,Math.min(file.size,start+partSize));
+    let lastError=null;
+    for(let attempt=0;attempt<3;attempt++){
+      try{
+        const response=await uploadWithProgress(endpoint+'?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>report(partNumber,loaded));
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok){
+          const error=new Error(data.error||'Не удалось передать часть '+partNumber+' '+errorLabel+'.');
+          if(response.status<500&&response.status!==408&&response.status!==429)error.noRetry=true;
+          throw error;
+        }
+        report(partNumber,chunk.size);
+        return;
+      }catch(error){
+        lastError=error;
+        if(error.noRetry||attempt===2)break;
+        await new Promise(resolve=>setTimeout(resolve,retryDelay*(attempt+1)));
+      }
+    }
+    throw lastError||new Error('Не удалось передать часть '+partNumber+' '+errorLabel+'.');
+  };
+  const worker=async()=>{
+    while(!fatalError){
+      const partNumber=nextPart++;
+      if(partNumber>partCount)return;
+      try{await uploadOne(partNumber);}
+      catch(error){fatalError=error;return;}
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(4,partCount)},()=>worker()));
+  if(fatalError)throw fatalError;
+}
+
 async function uploadMediaInChunks(file,token,metadata,onProgress){
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   const initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size,mimeType:file.type,...metadata})});
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку файла.');
-  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||5*1024*1024;
-  let transferred=0;
+  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||20*1024*1024;
   try{
-    for(let start=0,partNumber=1;start<file.size;start+=partSize,partNumber++){
-      const chunk=file.slice(start,Math.min(file.size,start+partSize));
-      let uploaded=false,lastError=null;
-      for(let attempt=0;attempt<3&&!uploaded;attempt++){
-        try{
-          const response=await uploadWithProgress(WORKER_URL+'/media-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.({loaded:transferred+loaded,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)}));
-          const data=await response.json().catch(()=>({}));
-          if(!response.ok){const error=new Error(data.error||'Не удалось передать часть '+partNumber+' файла.');if(response.status<500&&response.status!==408&&response.status!==429)error.noRetry=true;throw error;}
-          uploaded=true;transferred+=chunk.size;onProgress?.({loaded:transferred,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)});
-        }catch(error){lastError=error;if(error.noRetry||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,800*(attempt+1)));}
-      }
-      if(!uploaded)throw lastError||new Error('Не удалось передать часть файла.');
-    }
+    await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/media-upload/part',onProgress,errorLabel:'файла'});
     const completeResponse=await fetch(WORKER_URL+'/media-upload/complete',{method:'POST',headers,body:JSON.stringify({uploadId})});
     const completeData=await completeResponse.json().catch(()=>({}));
     if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку файла.');
@@ -68,22 +99,9 @@ async function uploadArchiveInChunks(file,token,onProgress){
   const initResponse=await fetch(WORKER_URL+'/archive-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size})});
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку ZIP-архива.');
-  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||5*1024*1024;
-  let transferred=0;
+  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||20*1024*1024;
   try{
-    for(let start=0,partNumber=1;start<file.size;start+=partSize,partNumber++){
-      const chunk=file.slice(start,Math.min(file.size,start+partSize));
-      let uploaded=false,lastError=null;
-      for(let attempt=0;attempt<3&&!uploaded;attempt++){
-        try{
-          const response=await uploadWithProgress(WORKER_URL+'/archive-upload/part?id='+encodeURIComponent(uploadId)+'&partNumber='+partNumber,chunk,token,loaded=>onProgress?.({loaded:transferred+loaded,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)}));
-          const data=await response.json().catch(()=>({}));
-          if(!response.ok){const error=new Error(data.error||'Не удалось передать часть '+partNumber+' архива.');if(response.status<500)error.noRetry=true;throw error;}
-          uploaded=true;transferred+=chunk.size;onProgress?.({loaded:transferred,total:file.size,partNumber,partCount:Math.ceil(file.size/partSize)});
-        }catch(error){lastError=error;if(error.noRetry||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}
-      }
-      if(!uploaded)throw lastError||new Error('Не удалось передать часть архива.');
-    }
+    await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/archive-upload/part',onProgress,errorLabel:'архива',retryDelay:1000});
     const completeResponse=await fetch(WORKER_URL+'/archive-upload/complete',{method:'POST',headers,body:JSON.stringify({uploadId})});
     const completeData=await completeResponse.json().catch(()=>({}));
     if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку архива.');
