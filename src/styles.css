@@ -281,7 +281,7 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .photo-file-progress-tile-top>small{flex:none;padding:3px 6px;border-radius:20px;background:rgba(44,150,103,.12);color:#238457;font-size:8px;font-weight:700}
 .photo-file-progress-tile-bottom{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:10px}
 .photo-file-progress-tile-bottom>b{min-width:0;font:700 11px Manrope,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
-.photo-file-progress-tile-bottom>b i{font-style:normal;font:500 9px inherit;color:var(--muted)}
+.photo-file-progress-tile-bottom>b i{font-style:normal;font-size:9px;font-weight:500;color:var(--muted)}
 .photo-file-progress-tile-bottom>strong{font:800 12px Manrope,sans-serif;color:#238457;font-variant-numeric:tabular-nums}
 .photo-file-progress-tile.is-error{border-color:rgba(190,75,75,.3);background:rgba(190,75,75,.06)}
 .photo-file-progress-tile.is-error .photo-file-progress-tile-top>small,.photo-file-progress-tile.is-error .photo-file-progress-tile-bottom>strong{color:#b94b4b}
