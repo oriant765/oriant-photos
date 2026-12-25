@@ -72,7 +72,7 @@ async function uploadMultipartParts({file,token,uploadId,partSize,endpoint,onPro
       catch(error){fatalError=error;return;}
     }
   };
-  await Promise.all(Array.from({length:Math.min(4,partCount)},()=>worker()));
+  await Promise.all(Array.from({length:Math.min(2,partCount)},()=>worker()));
   if(fatalError)throw fatalError;
 }
 
@@ -361,7 +361,7 @@ export default function App() {
         await processFile(index);
       }
     };
-    await Promise.all(Array.from({length:Math.min(2,files.length)},()=>worker()));
+    await Promise.all(Array.from({length:Math.min(4,files.length)},()=>worker()));
     setUploading(false);setUploadText('');setUploadSummary({done,skipped,failed,ignored,total:files.length});
     if(done||skipped||failed||ignored)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(ignored?' · неподдерживаемых: '+ignored:'')+(failed?' · ошибок: '+failed:''));
     await load();
