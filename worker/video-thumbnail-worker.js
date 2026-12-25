@@ -86,10 +86,10 @@ async function processJob(job){
   // so FFmpeg cannot reliably decode them from a stream that is cut off after eight seconds.
   await pipeline(object.Body,createWriteStream(original));
   const duration=Math.max(0,Number(job.duration_seconds)||0);
-  // Only the first eight seconds are transcoded to 1080p; original upload remains untouched.
-  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",original,"-t","8",
+  // Transcode the complete video for smooth 1080p preview; original upload remains untouched.
+  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",original,
    "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-   "-c:v","libx264","-preset","ultrafast","-crf","30","-an","-sn","-dn","-movflags","+faststart",preview]);
+   "-c:v","libx264","-preset","veryfast","-crf","27","-c:a","aac","-b:a","128k","-sn","-dn","-movflags","+faststart",preview]);
 
   // Sample frames across the preview and choose the brightest one. This avoids
   // black camera startup screens, fades and dark transitions at a fixed timestamp.
@@ -126,7 +126,11 @@ async function processJob(job){
   const info=await stat(thumbnail);if(!info.size)throw new Error("FFmpeg generated an empty thumbnail");
   const key="thumbnails/"+job.owner_id+"/"+job.media_id+".jpg";
   await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:createReadStream(thumbnail),ContentType:"image/jpeg",ContentLength:info.size,CacheControl:"public, max-age=31536000, immutable"}));
-  await pool.query("UPDATE public.media_items SET thumbnail_key=$1,updated_at=now() WHERE id=$2 AND owner_id=$3",[key,job.media_id,job.owner_id]);
+  const previewInfo=await stat(preview);
+  if(!previewInfo.size)throw new Error("FFmpeg generated an empty 1080p preview");
+  const previewKey="previews/"+job.owner_id+"/"+job.media_id+"-1080.mp4";
+  await client.send(new PutObjectCommand({Bucket:bucket,Key:previewKey,Body:createReadStream(preview),ContentType:"video/mp4",ContentLength:previewInfo.size,CacheControl:"private, max-age=31536000, immutable"}));
+  await pool.query("UPDATE public.media_items SET thumbnail_key=$1,preview_key=$2,updated_at=now() WHERE id=$3 AND owner_id=$4",[key,previewKey,job.media_id,job.owner_id]);
   await pool.query("UPDATE public.video_thumbnail_jobs SET status='done',locked_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1",[job.id]);
   console.log("Video thumbnail created:",job.media_id);
  }finally{await rm(work,{recursive:true,force:true}).catch(()=>{});}
