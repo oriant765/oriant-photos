@@ -38,7 +38,7 @@ export default async function handler(req,res){
    const node=nodes.get(row.storage_node_id);
    if(!node)return null;
    const {client,bucket}=storageConfig(node);
-   const previewKey=row.thumbnail_key||row.object_key;
+   const previewKey=row.media_type==="video"?row.object_key:(row.thumbnail_key||row.object_key);
    const previewUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:previewKey,ResponseContentType:row.thumbnail_key?"image/jpeg":row.mime_type||"application/octet-stream",ResponseContentDisposition:"inline"}),{expiresIn:21600});
    const downloadUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentType:row.mime_type||"application/octet-stream",ResponseContentDisposition:"attachment; filename*=UTF-8''"+encodeURIComponent(row.original_name)}),{expiresIn:21600});
    return {id:row.id,original_name:row.original_name,mime_type:row.mime_type,media_type:row.media_type,file_size_bytes:row.file_size_bytes,capture_at:row.capture_at,width:row.width,height:row.height,duration_seconds:row.duration_seconds,preview_url:previewUrl,download_url:downloadUrl};
