@@ -25,7 +25,7 @@ export default async function handler(req,res){
   const result=await pool.query(
    `SELECT m.id,m.original_name,m.mime_type,m.media_type,m.file_size_bytes,m.capture_at,m.width,m.height,m.duration_seconds,m.storage_node_id,m.object_key,m.thumbnail_key
     FROM public.media_folder_items fi JOIN public.media_items m ON m.id=fi.media_id
-    WHERE fi.folder_id=$1 AND fi.owner_id=m.owner_id AND m.deleted_at IS NULL AND m.status='ready'
+    WHERE fi.folder_id=$1 AND fi.owner_id::text=m.owner_id AND m.deleted_at IS NULL AND m.status='ready'
     ORDER BY COALESCE(m.capture_at,m.created_at) DESC,m.id DESC`,
    [folder.id]
   );
