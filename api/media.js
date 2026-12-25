@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { verifyToken } from "../lib/auth.js";
 import pg from "pg";
 const { Pool } = pg;
@@ -174,9 +175,10 @@ export default async function handler(req, res) {
 
     if (action === "folder-share") {
       const folderId=String(body.folderId||"");
+      const token=crypto.randomBytes(24).toString("hex");
       const result=await db.query(
-        "UPDATE public.media_folders SET share_token=COALESCE(share_token,encode(gen_random_bytes(24),'hex')),updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING share_token",
-        [folderId,user.id]
+        "UPDATE public.media_folders SET share_token=COALESCE(share_token,$1),updated_at=now() WHERE id=$2 AND owner_id=$3 RETURNING share_token",
+        [token,folderId,user.id]
       );
       if(!result.rows[0])return send(res,404,{error:"Папка не найдена."});
       return send(res,200,{share_url:"https://oriant-photos.vercel.app/?share="+result.rows[0].share_token});
