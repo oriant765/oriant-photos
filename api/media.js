@@ -107,6 +107,93 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
+    if (action === "folders") {
+      const result = await db.query(
+        `SELECT f.id,f.name,f.share_token,f.created_at,COUNT(fi.media_id)::int AS file_count
+         FROM public.media_folders f LEFT JOIN public.media_folder_items fi ON fi.folder_id=f.id
+         WHERE f.owner_id=$1 GROUP BY f.id ORDER BY f.created_at DESC`,
+        [user.id]
+      );
+      return send(res,200,{folders:result.rows.map(row=>({...row,shared:!!row.share_token,share_url:row.share_token?"https://oriant-photos.vercel.app/?share="+row.share_token:null}))});
+    }
+
+    if (action === "create-folder") {
+      const name=String(body.name||"").trim().slice(0,80);
+      if(!name)return send(res,400,{error:"Укажи название папки."});
+      const result=await db.query("INSERT INTO public.media_folders(owner_id,name) VALUES($1,$2) RETURNING id,name,share_token,created_at",[user.id,name]);
+      return send(res,200,{folder:result.rows[0]});
+    }
+
+    if (action === "folder-items") {
+      const folderId=String(body.folderId||"");
+      if(!/^[0-9a-f-]{36}$/i.test(folderId))return send(res,400,{error:"Некорректная папка."});
+      const folder=await db.query("SELECT id,name,share_token FROM public.media_folders WHERE id=$1 AND owner_id=$2",[folderId,user.id]);
+      if(!folder.rows[0])return send(res,404,{error:"Папка не найдена."});
+      const result=await db.query(
+        `SELECT m.id,m.original_name,m.mime_type,m.media_type,m.file_size_bytes,m.capture_at,m.width,m.height,m.duration_seconds,m.is_favorite,m.thumbnail_key,m.storage_node_id,m.created_at
+         FROM public.media_folder_items fi JOIN public.media_items m ON m.id=fi.media_id
+         WHERE fi.folder_id=$1 AND fi.owner_id=$2 AND m.owner_id=$2 AND m.deleted_at IS NULL AND m.status='ready'
+         ORDER BY COALESCE(m.capture_at,m.created_at) DESC,m.id DESC`,
+        [folderId,user.id]
+      );
+      const nodePromises=new Map();
+      const items=await Promise.all(result.rows.map(async row=>{
+        let thumbnailUrl=null;
+        if(row.thumbnail_key&&row.storage_node_id){
+          try{
+            if(!nodePromises.has(row.storage_node_id))nodePromises.set(row.storage_node_id,getNode(db,row.storage_node_id));
+            const node=await nodePromises.get(row.storage_node_id),{client,bucket}=storageConfig(node);
+            thumbnailUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.thumbnail_key,ResponseContentType:"image/jpeg"}),{expiresIn:21600});
+          }catch{}
+        }
+        return {...row,thumbnail_url:thumbnailUrl};
+      }));
+      return send(res,200,{folder:folder.rows[0],items,total:items.length});
+    }
+
+    if (action === "folder-add") {
+      const folderId=String(body.folderId||""),ids=Array.isArray(body.mediaIds)?[...new Set(body.mediaIds.map(String))].slice(0,1000):[];
+      if(!/^[0-9a-f-]{36}$/i.test(folderId)||!ids.length||ids.some(id=>!/^[0-9a-f-]{36}$/i.test(id)))return send(res,400,{error:"Выбери папку и файлы."});
+      const folder=await db.query("SELECT id FROM public.media_folders WHERE id=$1 AND owner_id=$2",[folderId,user.id]);
+      if(!folder.rows[0])return send(res,404,{error:"Папка не найдена."});
+      const result=await db.query(
+        `INSERT INTO public.media_folder_items(folder_id,media_id,owner_id)
+         SELECT $1,m.id,$3 FROM public.media_items m WHERE m.id=ANY($2::uuid[]) AND m.owner_id=$3 AND m.deleted_at IS NULL AND m.status='ready'
+         ON CONFLICT(folder_id,media_id) DO NOTHING RETURNING media_id`,
+        [folderId,ids,user.id]
+      );
+      return send(res,200,{ok:true,added:result.rowCount});
+    }
+
+    if (action === "folder-remove") {
+      const folderId=String(body.folderId||""),mediaId=String(body.mediaId||"");
+      const result=await db.query("DELETE FROM public.media_folder_items WHERE folder_id=$1 AND media_id=$2 AND owner_id=$3 RETURNING media_id",[folderId,mediaId,user.id]);
+      if(!result.rowCount)return send(res,404,{error:"Файл не найден в этой папке."});
+      return send(res,200,{ok:true});
+    }
+
+    if (action === "folder-share") {
+      const folderId=String(body.folderId||"");
+      const result=await db.query(
+        "UPDATE public.media_folders SET share_token=COALESCE(share_token,encode(gen_random_bytes(24),'hex')),updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING share_token",
+        [folderId,user.id]
+      );
+      if(!result.rows[0])return send(res,404,{error:"Папка не найдена."});
+      return send(res,200,{share_url:"https://oriant-photos.vercel.app/?share="+result.rows[0].share_token});
+    }
+
+    if (action === "folder-unshare") {
+      const result=await db.query("UPDATE public.media_folders SET share_token=NULL,updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING id",[body.folderId,user.id]);
+      if(!result.rowCount)return send(res,404,{error:"Папка не найдена."});
+      return send(res,200,{ok:true});
+    }
+
+    if (action === "folder-delete") {
+      const result=await db.query("DELETE FROM public.media_folders WHERE id=$1 AND owner_id=$2 RETURNING id",[body.folderId,user.id]);
+      if(!result.rowCount)return send(res,404,{error:"Папка не найдена."});
+      return send(res,200,{ok:true});
+    }
+
     if (action === "check-duplicates") {
       const names = Array.isArray(body.fileNames) ? [...new Set(body.fileNames.map(name => safeName(name).toLowerCase()))].slice(0,500) : [];
       if (!names.length) return send(res,200,{duplicates:[]});
