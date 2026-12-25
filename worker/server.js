@@ -362,18 +362,22 @@ async function processArchiveJob(job){
 }
 async function runArchiveWorker(){
  await ensureArchiveJobsTable();
- console.log("Oriant Photos archive worker started");
- for(;;){
-  try{
+ console.log("Oriant Photos archive batch started");
+ let processed=0;
+ try{
+  for(;;){
    const job=await claimArchiveJob();
-   if(!job){await new Promise(resolve=>setTimeout(resolve,2500));continue;}
+   if(!job)break;
    console.log("Processing archive job",job.id,job.original_name);
-   try{await processArchiveJob(job);}
+   try{await processArchiveJob(job);processed++;}
    catch(error){
     console.error("Archive job failed",job.id,error?.stack||error);
     await pool.query("UPDATE public.archive_jobs SET status='failed',error=$1,completed_at=now(),locked_at=NULL,updated_at=now() WHERE id=$2",[String(error?.message||"Archive processing failed").slice(0,1000),job.id]).catch(()=>{});
    }
-  }catch(error){console.error("Archive worker loop error",error?.stack||error);await new Promise(resolve=>setTimeout(resolve,5000));}
+  }
+  console.log("Archive batch finished; processed:",processed);
+ }finally{
+  await pool.end().catch(()=>{});
  }
 }
 
