@@ -143,7 +143,7 @@ async function initMediaUpload(req,res,user){
  const captureAt=body.captureAt?new Date(body.captureAt):null;
  const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
  const reserved=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel});
- if(!reserved)return json(res,409,{error:"Файл с таким названием уже есть в архиве: "+fileName});
+ if(!reserved)return json(res,409,{code:"DUPLICATE_FILE",duplicate:true,error:"Файл с таким названием уже есть в архиве: "+fileName});
  let created;
  try{
   created=await client.send(new CreateMultipartUploadCommand({Bucket:bucket,Key:key,ContentType:mimeType}));
