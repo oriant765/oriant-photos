@@ -89,7 +89,7 @@ async function uploadMediaInChunks(file,token,metadata,onProgress){
     if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку файла.');
     return completeData;
   }catch(error){
-    fetch(WORKER_URL+'/media-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId})}).catch(()=>{});
+    await fetch(WORKER_URL+'/media-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId}),keepalive:true}).catch(()=>{});
     throw error;
   }
 }
@@ -107,7 +107,7 @@ async function uploadArchiveInChunks(file,token,onProgress){
     if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку архива.');
     return completeData;
   }catch(error){
-    fetch(WORKER_URL+'/archive-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId})}).catch(()=>{});
+    await fetch(WORKER_URL+'/archive-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId}),keepalive:true}).catch(()=>{});
     throw error;
   }
 }
