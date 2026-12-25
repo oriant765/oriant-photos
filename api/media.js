@@ -325,6 +325,16 @@ export default async function handler(req, res) {
       return send(res,200,{url, fileName:row.original_name});
     }
 
+    if (action === "rename-file") {
+      const mediaId=String(body.mediaId||"");
+      const originalName=String(body.originalName||"").trim().normalize("NFC");
+      if(!/^[0-9a-f-]{36}$/i.test(mediaId))return send(res,400,{error:"Некорректный файл."});
+      if(!originalName||originalName.length>240||/[\\/\\\\\\u0000-\\u001f]/.test(originalName)||originalName==="."||originalName==="..")return send(res,400,{error:"Укажи корректное имя файла (до 240 символов)."});
+      const result=await db.query("UPDATE public.media_items SET original_name=$1,updated_at=now() WHERE id=$2 AND owner_id=$3 AND deleted_at IS NULL RETURNING id,original_name",[originalName,mediaId,user.id]);
+      if(!result.rows[0])return send(res,404,{error:"Файл не найден."});
+      return send(res,200,{ok:true,...result.rows[0]});
+    }
+
     if (action === "bulk-move-date") {
       const ids = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(String))].slice(0,1000) : [];
       const captureAt = new Date(body.captureAt);
