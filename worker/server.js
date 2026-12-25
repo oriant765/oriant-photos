@@ -44,7 +44,7 @@ async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
  try{
   await db.query("BEGIN");
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[user.id+":"+fileName.toLowerCase()]);
-  const duplicate=await db.query("SELECT id FROM public.media_items WHERE owner_id=$1 AND lower(original_name)=lower($2) AND deleted_at IS NULL LIMIT 1",[user.id,fileName]);
+  const duplicate=await db.query("SELECT id FROM public.media_items WHERE owner_id=$1 AND lower(original_name)=lower($2) AND deleted_at IS NULL AND status='ready' LIMIT 1",[user.id,fileName]);
   if(duplicate.rows[0]){await db.query("ROLLBACK");return null;}
   const mediaId=crypto.randomUUID();
   await db.query(`INSERT INTO public.media_items
@@ -93,7 +93,35 @@ async function processArchive(stream,user){
  }
  return stats;
 }
-async function ensureMediaUploadTables(){
+
+async function cleanupExpiredUploadSessions(){
+ await ensureMediaUploadTables();
+ await ensureArchiveJobsTable();
+ const media=await pool.query("SELECT * FROM public.media_upload_sessions WHERE created_at < now()-interval '30 minutes' ORDER BY created_at ASC LIMIT 100");
+ for(const session of media.rows){
+  const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[session.storage_node_id]);
+  const node=nodeResult.rows[0];
+  if(node){
+   const {client,bucket}=clientFor(node);
+   await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id})).catch(error=>console.error("Expired media multipart abort failed:",error?.message||error));
+   await client.send(new DeleteObjectCommand({Bucket:bucket,Key:session.object_key})).catch(()=>{});
+  }
+  await pool.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2 AND status='uploading'",[session.media_id,session.owner_id]).catch(()=>{});
+  await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[session.id]).catch(()=>{});
+ }
+ const archives=await pool.query("SELECT * FROM public.archive_upload_sessions WHERE created_at < now()-interval '30 minutes' ORDER BY created_at ASC LIMIT 100");
+ for(const session of archives.rows){
+  const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[session.storage_node_id]);
+  const node=nodeResult.rows[0];
+  if(node){
+   const {client,bucket}=clientFor(node);
+   await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id})).catch(error=>console.error("Expired archive multipart abort failed:",error?.message||error));
+   await client.send(new DeleteObjectCommand({Bucket:bucket,Key:session.object_key})).catch(()=>{});
+  }
+  await pool.query("DELETE FROM public.archive_upload_sessions WHERE id=$1",[session.id]).catch(()=>{});
+ }
+}
+\nasync function ensureMediaUploadTables(){
  await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_sessions (
   id uuid PRIMARY KEY, media_id uuid NOT NULL UNIQUE, owner_id uuid NOT NULL,
   storage_node_id uuid NOT NULL, object_key text NOT NULL, original_name text NOT NULL,
@@ -557,4 +585,8 @@ const server=http.createServer(async(req,res)=>{
   }catch(error){console.error(error);return json(res,error.status||500,{error:error.message||"Internal error"});}
 });
 if(process.env.ARCHIVE_WORKER_MODE==="true"){runArchiveWorker().catch(error=>{console.error(error);process.exit(1);});}
-else ensureMetadataJobsTable().then(()=>server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT))).catch(error=>{console.error("Metadata queue table init failed",error);process.exit(1);});
+else ensureMetadataJobsTable().then(async()=>{
+ await cleanupExpiredUploadSessions();
+ setInterval(()=>cleanupExpiredUploadSessions().catch(error=>console.error("Upload session cleanup failed:",error?.message||error)),10*60*1000);
+ server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT));
+}).catch(error=>{console.error("Metadata queue table init failed",error);process.exit(1);});
