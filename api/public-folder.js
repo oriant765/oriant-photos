@@ -23,7 +23,7 @@ export default async function handler(req,res){
   const folder=folderResult.rows[0];
   if(!folder)return send(res,404,{error:"Публичная папка не найдена или ссылка отключена."});
   const result=await pool.query(
-   `SELECT m.id,m.original_name,m.mime_type,m.media_type,m.file_size_bytes,m.capture_at,m.width,m.height,m.duration_seconds,m.storage_node_id,m.object_key,m.thumbnail_key
+   `SELECT m.id,m.original_name,m.mime_type,m.media_type,m.file_size_bytes,m.capture_at,m.width,m.height,m.duration_seconds,m.storage_node_id,m.object_key,m.thumbnail_key,m.preview_key
     FROM public.media_folder_items fi JOIN public.media_items m ON m.id=fi.media_id
     WHERE fi.folder_id=$1 AND fi.owner_id::text=m.owner_id AND m.deleted_at IS NULL AND m.status='ready'
     ORDER BY COALESCE(m.capture_at,m.created_at) DESC,m.id DESC`,
@@ -38,8 +38,11 @@ export default async function handler(req,res){
    const node=nodes.get(row.storage_node_id);
    if(!node)return null;
    const {client,bucket}=storageConfig(node);
-   const previewKey=row.media_type==="video"?row.object_key:(row.thumbnail_key||row.object_key);
-   const previewUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:previewKey,ResponseContentType:row.thumbnail_key?"image/jpeg":row.mime_type||"application/octet-stream",ResponseContentDisposition:"inline"}),{expiresIn:21600});
+   const isVideo=row.media_type==="video";
+   const has1080Preview=isVideo&&!!row.preview_key;
+   const previewKey=isVideo?(row.preview_key||row.object_key):(row.thumbnail_key||row.object_key);
+   const previewContentType=has1080Preview?"video/mp4":(!isVideo&&row.thumbnail_key?"image/jpeg":row.mime_type||"application/octet-stream");
+   const previewUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:previewKey,ResponseContentType:previewContentType,ResponseContentDisposition:"inline"}),{expiresIn:21600});
    const downloadUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentType:row.mime_type||"application/octet-stream",ResponseContentDisposition:"attachment; filename*=UTF-8''"+encodeURIComponent(row.original_name)}),{expiresIn:21600});
    return {id:row.id,original_name:row.original_name,mime_type:row.mime_type,media_type:row.media_type,file_size_bytes:row.file_size_bytes,capture_at:row.capture_at,width:row.width,height:row.height,duration_seconds:row.duration_seconds,preview_url:previewUrl,download_url:downloadUrl};
   }));
