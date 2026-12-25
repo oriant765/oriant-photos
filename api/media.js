@@ -292,15 +292,16 @@ export default async function handler(req, res) {
     }
 
     if (action === "preview") {
-      const media = await db.query("SELECT id,storage_node_id,object_key,original_name,mime_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL", [body.mediaId,user.id]);
+      const media = await db.query("SELECT id,storage_node_id,object_key,preview_key,original_name,mime_type,media_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL", [body.mediaId,user.id]);
       if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
       const row = media.rows[0];
       const node = await getNode(db, row.storage_node_id);
       const { client, bucket } = storageConfig(node);
+      const use1080Preview = row.media_type === "video" && !!row.preview_key;
       const url = await getSignedUrl(client, new GetObjectCommand({
         Bucket: bucket,
-        Key: row.object_key,
-        ResponseContentType: row.mime_type || "application/octet-stream",
+        Key: use1080Preview ? row.preview_key : row.object_key,
+        ResponseContentType: use1080Preview ? "video/mp4" : (row.mime_type || "application/octet-stream"),
         ResponseContentDisposition: "inline"
       }), { expiresIn: 21600 });
       return send(res,200,{url});
