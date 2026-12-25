@@ -226,7 +226,7 @@ export default async function handler(req, res) {
         return send(res, 200, { uploadUrl, key, mediaId: media.rows[0].id, purpose });
       }
       const nodes = await db.query(
-        `SELECT n.id,n.name,n.namespace,n.bucket_name,COALESCE(SUM(m.file_size_bytes),0)::bigint AS used_bytes
+        `SELECT n.id,n.name,n.namespace,n.bucket_name,(COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::bigint AS used_bytes
          FROM public.storage_nodes n
          LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.deleted_at IS NULL
          WHERE n.enabled=true GROUP BY n.id ORDER BY used_bytes ASC,n.priority ASC LIMIT 1`
@@ -395,16 +395,16 @@ export default async function handler(req, res) {
 
     if (action === "stats") {
       const result = await db.query(
-        `SELECT n.name,COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)::bigint AS used_bytes,
+        `SELECT n.name,(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS used_bytes,
          (100::bigint * 1024 * 1024 * 1024) AS capacity_bytes,
-         GREATEST(0::bigint,(100::bigint * 1024 * 1024 * 1024)-COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS remaining_bytes,
+         GREATEST(0::bigint,(100::bigint * 1024 * 1024 * 1024)-(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)))::bigint AS remaining_bytes,
          COUNT(m.id) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS file_count
          FROM public.storage_nodes n LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.owner_id=$1
          GROUP BY n.id ORDER BY n.priority`,
         [user.id]
       );
       const totals = await db.query(
-        "SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='ready')::int AS total_files,COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)::bigint AS total_bytes FROM public.media_items WHERE owner_id=$1",
+        "SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='ready')::int AS total_files,COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)::bigint AS original_bytes,COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL),0)::bigint AS preview_bytes,(COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)+COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL),0))::bigint AS total_bytes FROM public.media_items WHERE owner_id=$1",
         [user.id]
       );
       return send(res,200,{storages:result.rows,totals:totals.rows[0]});
