@@ -80,7 +80,7 @@ async function uploadMediaInChunks(file,token,metadata,onProgress){
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   const initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size,mimeType:file.type,...metadata})});
   const initData=await initResponse.json().catch(()=>({}));
-  if(!initResponse.ok)throw new Error(initData.error||'Не удалось начать загрузку файла.');
+  if(!initResponse.ok){const error=new Error(initData.error||'Не удалось начать загрузку файла.');if(initData.code==='DUPLICATE_FILE'||initData.duplicate===true){error.code='DUPLICATE_FILE';error.duplicate=true;}throw error;}
   const uploadId=initData.uploadId,partSize=Number(initData.partSize)||20*1024*1024;
   try{
     await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/media-upload/part',onProgress,errorLabel:'файла'});
@@ -322,7 +322,7 @@ export default function App() {
         }
         if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error(file.name+': неподдерживаемый формат.');
         if(duplicateNames.has(file.name.normalize('NFKC').replace(/[^\p{L}\p{N}._-]+/gu,'_').slice(0,140).toLowerCase())){
-          skipped++;fileTransferred=file.size;return;
+          skipped++;fileStatus='Дубликат';return;
         }
         updateStage('Подготовка: '+file.name);
         const meta=await readFileMetadata(file);
@@ -348,9 +348,13 @@ export default function App() {
         fileTransferred=file.size;
         done++;
       }catch(e){
-        fileStatus='Ошибка';
-        if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}
-        failed++;setError(e.message||'Ошибка загрузки.');
+        if(e.code==='DUPLICATE_FILE'||e.duplicate===true){
+          fileStatus='Дубликат';skipped++;
+        }else{
+          fileStatus='Ошибка';
+          if(mediaId){try{await api('cancel-upload',{mediaId})}catch{}}
+          failed++;setError(e.message||'Ошибка загрузки.');
+        }
       }finally{
         completedBytes+=fileTransferred;
         progressByFile.delete(index);
