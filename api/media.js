@@ -380,7 +380,7 @@ export default async function handler(req, res) {
 
     if (action === "delete-permanently") {
       const result = await db.query(
-        "SELECT id,storage_node_id,object_key,thumbnail_key FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL",
+        "SELECT id,storage_node_id,object_key,thumbnail_key,preview_key FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL",
         [body.mediaId,user.id]
       );
       const row=result.rows[0];
@@ -389,6 +389,7 @@ export default async function handler(req, res) {
       const {client,bucket}=storageConfig(node);
       await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.object_key}));
       if (row.thumbnail_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.thumbnail_key}));
+      if (row.preview_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.preview_key}));
       await db.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[body.mediaId,user.id]);
       return send(res,200,{ok:true});
     }
