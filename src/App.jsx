@@ -174,7 +174,7 @@ export default function App() {
   const [view,setView]=useState('all'),[type,setType]=useState('all'),[activeTab,setActiveTab]=useState('library');
   const [items,setItems]=useState([]),[stats,setStats]=useState(null),[loading,setLoading]=useState(false),[totalItems,setTotalItems]=useState(0),[page,setPage]=useState(0);
   const [uploading,setUploading]=useState(false),[uploadText,setUploadText]=useState(''),[uploadProgress,setUploadProgress]=useState(0),[uploadTransfer,setUploadTransfer]=useState(null),[uploadSummary,setUploadSummary]=useState(null);
-  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[selected,setSelected]=useState(null);
+  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[selected,setSelected]=useState(null),[renameOpen,setRenameOpen]=useState(false),[renameValue,setRenameValue]=useState(''),[renameBusy,setRenameBusy]=useState(false);
   const [month,setMonth]=useState(new Date().getMonth()),[year,setYear]=useState(new Date().getFullYear()),[selectedDay,setSelectedDay]=useState(null);
   const [mobileNav,setMobileNav]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[previewUrl,setPreviewUrl]=useState(null);
   const [selectedIds,setSelectedIds]=useState([]),[selectedDate,setSelectedDate]=useState(()=>new Date().toISOString().slice(0,10)),[bulkBusy,setBulkBusy]=useState(false),[archiveProgress,setArchiveProgress]=useState(null);
@@ -386,6 +386,23 @@ export default function App() {
     modalTouchRef.current=null;
     if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.25)moveSelected(dx<0?1:-1);
   }
+  function startRename(item){setRenameValue(item.original_name||'');setRenameOpen(true);}
+  async function saveRename(){
+    const name=renameValue.trim();
+    if(!selected||!name||renameBusy)return;
+    setRenameBusy(true);
+    try{
+      const data=await api('rename-file',{mediaId:selected.id,originalName:name});
+      const updated={...selected,original_name:data.original_name};
+      setSelected(updated);
+      setItems(current=>current.map(item=>item.id===updated.id?{...item,original_name:updated.original_name}:item));
+      setFolderItems(current=>current.map(item=>item.id===updated.id?{...item,original_name:updated.original_name}:item));
+      setRenameOpen(false);
+      notify('Имя файла изменено');
+    }catch(e){setError(e.message||'Не удалось переименовать файл.');}
+    finally{setRenameBusy(false);}
+  }
+
   async function action(name,item,value){
     try{
       if(name==='download'){
@@ -492,6 +509,6 @@ export default function App() {
     <footer className="photo-footer"><span>ORIANT PHOTOS</span></footer>
     <input ref={inputRef} type="file" multiple accept="image/*,video/*" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
     <input ref={zipInputRef} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
-    {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="preview-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><b>{selected.original_name}</b><span>{dateLabel(selected.capture_at||selected.created_at)} · {formatBytes(selected.file_size_bytes)} · {selectedIndex+1} / {visibleItems.length}</span></div><div className="modal-nav-actions"><button className="icon-button" onClick={()=>moveSelected(-1)} disabled={visibleItems.length<2} title="Предыдущее фото"><ChevronLeft/></button><button className="icon-button" onClick={()=>moveSelected(1)} disabled={visibleItems.length<2} title="Следующее фото"><ChevronRight/></button><button className="icon-button" onClick={()=>setSelected(null)}><X/></button></div></div><div className="modal-media" onTouchStart={handleModalTouchStart} onTouchEnd={handleModalTouchEnd}>{selected.media_type==='video'?<video controls autoPlay playsInline src={previewUrl||undefined}/>:<img src={previewUrl||selected.thumbnail_url||''} alt={selected.original_name}/>}</div><div className="modal-actions"><button className="secondary-button" onClick={()=>action('download',selected)}><Download size={16}/> Скачать оригинал</button><button className="secondary-button" onClick={()=>action('favorite',selected,!selected.is_favorite)}><Heart size={16}/> {selected.is_favorite?'Убрать из избранного':'В избранное'}</button><button className="danger-button" onClick={()=>action('trash',selected)}><Trash2 size={16}/> В корзину</button></div></div></div>}
+    {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="preview-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><b>{selected.original_name}</b><span>{dateLabel(selected.capture_at||selected.created_at)} · {formatBytes(selected.file_size_bytes)} · {selectedIndex+1} / {visibleItems.length}</span></div><div className="modal-nav-actions"><button className="icon-button" onClick={()=>moveSelected(-1)} disabled={visibleItems.length<2} title="Предыдущее фото"><ChevronLeft/></button><button className="icon-button" onClick={()=>moveSelected(1)} disabled={visibleItems.length<2} title="Следующее фото"><ChevronRight/></button><button className="icon-button" onClick={()=>setSelected(null)}><X/></button></div></div><div className="modal-media" onTouchStart={handleModalTouchStart} onTouchEnd={handleModalTouchEnd}>{selected.media_type==='video'?<video controls autoPlay playsInline src={previewUrl||undefined}/>:<img src={previewUrl||selected.thumbnail_url||''} alt={selected.original_name}/>}</div><div className="modal-actions"><button className="secondary-button" onClick={()=>startRename(selected)}><Pencil size={16}/> Переименовать</button><button className="secondary-button" onClick={()=>action('download',selected)}><Download size={16}/> Скачать оригинал</button><button className="secondary-button" onClick={()=>action('favorite',selected,!selected.is_favorite)}><Heart size={16}/> {selected.is_favorite?'Убрать из избранного':'В избранное'}</button><button className="danger-button" onClick={()=>action('trash',selected)}><Trash2 size={16}/> В корзину</button></div></div></div>}{renameOpen&&<div className="modal-backdrop" onClick={()=>!renameBusy&&setRenameOpen(false)}><div className="folder-dialog rename-dialog" onClick={e=>e.stopPropagation()}><div className="modal-head"><b>Переименовать файл</b><button className="icon-button" disabled={renameBusy} onClick={()=>setRenameOpen(false)}><X/></button></div><label>Новое имя файла</label><input autoFocus maxLength={240} value={renameValue} onChange={e=>setRenameValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveRename();if(e.key==='Escape')setRenameOpen(false);}}/><p>Изменится отображаемое имя, оригинал в хранилище останется на месте.</p><div><button className="photo-secondary-btn" disabled={renameBusy} onClick={()=>setRenameOpen(false)}>Отмена</button><button className="photo-primary-btn" disabled={renameBusy||!renameValue.trim()||renameValue.trim()===selected?.original_name} onClick={saveRename}>{renameBusy?'Сохраняем…':'Сохранить'}</button></div></div></div>}
   </main>;
 }
