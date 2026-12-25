@@ -407,7 +407,16 @@ export default function App() {
     try{
       if(name==='download'){
         const data=await api('download',{mediaId:item.id});
-        const a=document.createElement('a');a.href=data.url;a.download=item.original_name;a.rel='noopener';document.body.appendChild(a);a.click();a.remove();return;
+        // The download attribute is ignored for cross-origin object-storage URLs.
+        // Fetch the original into a Blob, then download it from a same-origin blob URL.
+        const response=await fetch(data.url);
+        if(!response.ok)throw new Error('Не удалось получить файл для скачивания.');
+        const blob=await response.blob();
+        const objectUrl=URL.createObjectURL(blob);
+        const a=document.createElement('a');a.href=objectUrl;a.download=data.fileName||item.original_name||'download';a.style.display='none';
+        document.body.appendChild(a);a.click();a.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
+        return;
       }
       await api(name,{mediaId:item.id,value});
       if(selected?.id===item.id&&name!=='favorite')setSelected(null);
