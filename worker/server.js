@@ -122,7 +122,8 @@ async function cleanupExpiredUploadSessions(){
   await pool.query("DELETE FROM public.archive_upload_sessions WHERE id=$1",[session.id]).catch(()=>{});
  }
 }
-\nasync function ensureMediaUploadTables(){
+
+async function ensureMediaUploadTables(){
  await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_sessions (
   id uuid PRIMARY KEY, media_id uuid NOT NULL UNIQUE, owner_id uuid NOT NULL,
   storage_node_id uuid NOT NULL, object_key text NOT NULL, original_name text NOT NULL,
