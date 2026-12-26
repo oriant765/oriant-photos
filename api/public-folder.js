@@ -44,7 +44,7 @@ export default async function handler(req,res){
    const previewContentType=has1080Preview?"video/mp4":(!isVideo&&row.thumbnail_key?"image/jpeg":row.mime_type||"application/octet-stream");
    const previewUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:previewKey,ResponseContentType:previewContentType,ResponseContentDisposition:"inline"}),{expiresIn:21600});
    const downloadUrl=await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:row.object_key,ResponseContentType:row.mime_type||"application/octet-stream",ResponseContentDisposition:"attachment; filename*=UTF-8''"+encodeURIComponent(row.original_name)}),{expiresIn:21600});
-   return {id:row.id,original_name:row.original_name,mime_type:row.mime_type,media_type:row.media_type,file_size_bytes:row.file_size_bytes,capture_at:row.capture_at,width:row.width,height:row.height,duration_seconds:row.duration_seconds,preview_url:previewUrl,download_url:downloadUrl};
+   return {id:row.id,original_name:row.original_name,mime_type:row.mime_type,media_type:row.media_type,file_size_bytes:row.file_size_bytes,capture_at:row.capture_at,width:row.width,height:row.height,duration_seconds:row.duration_seconds,preview_url:previewUrl,download_url:"/api/public-download?token="+encodeURIComponent(token)+"&id="+encodeURIComponent(row.id)};
   }));
   return send(res,200,{folder:{name:folder.name},items:items.filter(Boolean),total:items.filter(Boolean).length});
  }catch(error){console.error("Public folder API:",error);return send(res,500,{error:"Не удалось открыть папку."});}
