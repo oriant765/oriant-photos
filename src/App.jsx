@@ -257,7 +257,7 @@ export default function App() {
   }
   async function signOut(){localStorage.removeItem('oriant-photos-session');setSession(null);setItems([]);setStats(null);}
 
-  async function uploadFiles(fileList){
+  async function uploadFiles(fileList,targetFolderId=null){
     const files=Array.from(fileList||[]);if(!files.length||!token)return;
     if(files.length>500){setError('За одну загрузку можно выбрать не более 500 файлов. Сейчас выбрано: '+files.length+'.');return;}
     setActiveTab('upload');setUploadSummary(null);setUploading(true);setUploadProgress(0);setError('');
@@ -330,6 +330,7 @@ export default function App() {
         updateStage('Загрузка частями: '+file.name);
         const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer);
         mediaId=created.mediaId;
+        if(targetFolderId&&mediaId)await api('folder-add',{folderId:targetFolderId,mediaIds:[mediaId]});
         const highResolutionVideo=file.type.startsWith('video/')&&created.thumbnailQueued===true;
         updateStage((highResolutionVideo?'Видео загружено, миниатюра готовится в фоне: ':'Создание миниатюры: ')+file.name);
         try{
@@ -387,7 +388,8 @@ export default function App() {
     setBulkBusy(true);setError('');
     try{
       if(name==='download'){
-        const selectedItems=ids.map(id=>items.find(x=>x.id===id)).filter(Boolean);
+        const sourceItems=currentFolder?folderItems:items;
+        const selectedItems=ids.map(id=>sourceItems.find(x=>x.id===id)).filter(Boolean);
         const archiveTotal=selectedItems.reduce((sum,item)=>sum+Number(item.file_size_bytes||0),0);
         let archiveLoaded=0;
         setArchiveProgress({loaded:0,total:archiveTotal,current:'Подготовка архива'});
@@ -415,6 +417,13 @@ export default function App() {
         anchor.href=url;anchor.download='oriant-photos-'+new Date().toISOString().slice(0,10)+'.zip';document.body.appendChild(anchor);anchor.click();anchor.remove();
         setTimeout(()=>URL.revokeObjectURL(url),60000);
         notify('Архив готов: '+selectedItems.length+' файлов');
+      }else if(name==='remove-from-folder'){
+        if(!currentFolder)throw new Error('Сначала открой папку.');
+        await Promise.all(ids.map(mediaId=>api('folder-remove',{folderId:currentFolder.id,mediaId})));
+        setFolderItems(current=>current.filter(item=>!ids.includes(item.id)));
+        setSelectedIds([]);
+        await loadFolders();
+        notify('Убрано из папки: '+ids.length);
       }else if(name==='move-date'){
         if(!selectedDate)throw new Error('Выбери дату для переноса.');
         const captureAt=new Date(selectedDate+'T12:00:00').toISOString();
@@ -564,7 +573,7 @@ export default function App() {
       {!uploading&&uploadSummary&&<div className="photo-upload-result"><div className="photo-result-icon"><Check size={21}/></div><div><h3>Последняя загрузка завершена</h3><p>Добавлено: {uploadSummary.done} · дубликаты: {uploadSummary.skipped} · ошибки: {uploadSummary.failed}{uploadSummary.ignored?' · пропущено: '+uploadSummary.ignored:''}</p></div></div>}
       <div className="photo-upload-bottom"><span><HardDrive size={15}/> Свободно: <b>{formatBytes(storageRemaining)}</b></span><span>Файлы хранятся приватно</span></div>
     </section>}
-    {activeTab==='library'&&view!=='trash'&&selectedIds.length>0&&<aside className="photo-selection-dock" aria-label="Действия с выбранными файлами">
+    {((activeTab==='library'&&view!=='trash')||(activeTab==='folders'&&currentFolder))&&selectedIds.length>0&&<aside className="photo-selection-dock" aria-label="Действия с выбранными файлами">
       <div className="photo-dock-head"><div><strong>{selectedIds.length}</strong><span> выбрано</span></div><button onClick={()=>setSelectedIds([])} aria-label="Снять выделение" title="Снять выделение"><X size={17}/></button></div>
       <button className="photo-dock-action" onClick={()=>bulkAction('download')} disabled={bulkBusy}><Download size={17}/>{bulkBusy?'Подготовка…':'Скачать ZIP-архив'}</button>
       {archiveProgress&&<div className="photo-archive-progress"><div><span>{archiveProgress.current}</span><b>{archiveProgress.total?Math.round(archiveProgress.loaded/archiveProgress.total*100):0}%</b></div><div className="photo-transfer-track"><i style={{width:(archiveProgress.total?Math.min(100,archiveProgress.loaded/archiveProgress.total*100):0)+'%'}}/></div><small>{formatBytes(archiveProgress.loaded)} / {formatBytes(archiveProgress.total)} подготовлено</small></div>}
@@ -572,9 +581,10 @@ export default function App() {
       <button className="photo-dock-action" onClick={async()=>{await loadFolders();setFolderPicker(true);}} disabled={bulkBusy}><FolderPlus size={17}/>Добавить в папку</button>
       <div className="photo-dock-date"><label htmlFor="bulk-capture-date">Переместить на дату</label><input id="bulk-capture-date" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/><button onClick={()=>bulkAction('move-date')} disabled={bulkBusy||!selectedDate}><CalendarDays size={16}/>Применить дату</button></div>
       <button className="photo-dock-action danger" onClick={()=>bulkAction('trash')} disabled={bulkBusy}><Trash2 size={17}/>Удалить в корзину</button>
+      {activeTab==='folders'&&currentFolder&&<><button className="photo-dock-action" onClick={()=>bulkAction('remove-from-folder')} disabled={bulkBusy}><X size={17}/>Убрать из папки</button><button className="photo-dock-action" onClick={()=>inputRef.current?.click()} disabled={uploading}><Upload size={17}/>Загрузить фото и видео</button></>}
     </aside>}
     <footer className="photo-footer"><span>ORIANT PHOTOS</span></footer>
-    <input ref={inputRef} type="file" multiple accept="image/*,video/*" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
+    <input ref={inputRef} type="file" multiple accept="image/*,video/*" hidden onChange={e=>{uploadFiles(e.target.files,currentFolder?.id||null);e.target.value='';}}/>
     <input ref={zipInputRef} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{uploadFiles(e.target.files);e.target.value='';}}/>
     {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="preview-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><b>{selected.original_name}</b><span>{dateLabel(selected.capture_at||selected.created_at)} · {formatBytes(selected.file_size_bytes)} · {selectedIndex+1} / {modalItems.length}</span></div><div className="modal-nav-actions"><button className="icon-button" onClick={()=>moveSelected(-1)} disabled={visibleItems.length<2} title="Предыдущее фото"><ChevronLeft/></button><button className="icon-button" onClick={()=>moveSelected(1)} disabled={visibleItems.length<2} title="Следующее фото"><ChevronRight/></button><button className="icon-button" onClick={()=>setSelected(null)}><X/></button></div></div><div className="modal-media" onTouchStart={handleModalTouchStart} onTouchEnd={handleModalTouchEnd}>{selected.media_type==='video'?<video controls autoPlay playsInline src={previewUrl||undefined}/>:<img src={previewUrl||selected.thumbnail_url||''} alt={selected.original_name}/>}</div><div className="modal-actions"><button className="secondary-button" onClick={()=>startRename(selected)}><Pencil size={16}/> Переименовать</button><button className="secondary-button" onClick={()=>action('download',selected)}><Download size={16}/> Скачать оригинал</button><button className="secondary-button" onClick={()=>previewUrl&&window.open(previewUrl,'_blank','noopener,noreferrer')} disabled={!previewUrl}><ExternalLink size={16}/> Открыть отдельно</button><button className="secondary-button" onClick={()=>action('favorite',selected,!selected.is_favorite)}><Heart size={16}/> {selected.is_favorite?'Убрать из избранного':'В избранное'}</button><button className="danger-button" onClick={()=>action('trash',selected)}><Trash2 size={16}/> В корзину</button></div></div></div>}{renameOpen&&<div className="modal-backdrop" onClick={()=>!renameBusy&&setRenameOpen(false)}><div className="folder-dialog rename-dialog" onClick={e=>e.stopPropagation()}><div className="modal-head"><b>Переименовать файл</b><button className="icon-button" disabled={renameBusy} onClick={()=>setRenameOpen(false)}><X/></button></div><label>Новое имя файла</label><input autoFocus maxLength={240} value={renameValue} onChange={e=>setRenameValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveRename();if(e.key==='Escape')setRenameOpen(false);}}/><p>Изменится отображаемое имя, оригинал в хранилище останется на месте.</p><div><button className="photo-secondary-btn" disabled={renameBusy} onClick={()=>setRenameOpen(false)}>Отмена</button><button className="photo-primary-btn" disabled={renameBusy||!renameValue.trim()||renameValue.trim()===selected?.original_name} onClick={saveRename}>{renameBusy?'Сохраняем…':'Сохранить'}</button></div></div></div>}
   </main>;
