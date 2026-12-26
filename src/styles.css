@@ -75,6 +75,7 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .photo-date-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .photo-date-heading h3{margin:0;font:750 14px Manrope,sans-serif;color:var(--ink)}
 .photo-date-heading span{font-size:10px;color:var(--muted)}
+.date-select-toggle{flex:0 0 24px;width:24px;height:24px;padding:0;display:grid;place-items:center;border:1.5px solid var(--muted);border-radius:6px;background:var(--surface,#fff);color:#fff;cursor:pointer;transition:background .15s,border-color .15s}.date-select-toggle span{display:block;width:100%;height:100%;border-radius:4px}.date-select-toggle.is-checked{background:var(--accent,#287d70);border-color:var(--accent,#287d70);color:#fff}.date-select-toggle:focus-visible{outline:2px solid var(--accent,#287d70);outline-offset:2px}.photo-date-heading{justify-content:flex-start}.photo-date-heading h3{flex:1}
 .photo-media-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .photo-media-card{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:0 8px 24px rgba(31,91,85,.035)}
 .photo-media-preview{position:relative;display:block;width:100%;aspect-ratio:4/3;padding:0;overflow:hidden;border:0;background:var(--surface-2);cursor:pointer}
