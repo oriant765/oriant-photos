@@ -56,7 +56,7 @@ export default async function handler(req,res){
     if(!row)return res.status(404).end("Файл не найден.");
     const {client,bucket}=storageConfig({name:row.node_name,namespace:row.namespace,bucket_name:row.bucket_name});
     const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:row.object_key}));
-    const safeFallback=String(row.original_name||"download").replace(/[^\\x20-\\x7E]|[\\r\\n"]/g,"_");
+    const safeFallback=String(row.original_name||"download").replace(/[^\x20-\x7E]|[\r\n"]/g,"_");
     res.status(200);
     res.setHeader("Content-Type",row.mime_type||"application/octet-stream");
     res.setHeader("Content-Disposition",`attachment; filename="${safeFallback}"; filename*=UTF-8''${encodedFilename(row.original_name)}`);
