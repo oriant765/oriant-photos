@@ -97,8 +97,8 @@ export default async function handler(req, res) {
                SELECT COALESCE(capture_at, created_at)::date AS sort_date
                FROM public.media_items WHERE ${where}
                ORDER BY COALESCE(capture_at, created_at) DESC, id DESC
-               LIMIT ${params.length + 1}
-             ) page_prefix WHERE sort_date=${params.length + 2}`,
+               LIMIT $${params.length + 1}
+             ) page_prefix WHERE sort_date=$${params.length + 2}`,
             [...params, offset + limit, lastDate]
           );
           const extra = await db.query(
