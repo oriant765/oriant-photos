@@ -90,7 +90,8 @@ export default async function handler(req, res) {
       let pageRows = result.rows.slice(0, limit);
       const overflow = result.rows[limit];
       if (overflow && pageRows.length) {
-        const lastDate = String(pageRows[pageRows.length - 1].sort_date);
+        const rawLastDate = pageRows[pageRows.length - 1].sort_date;
+        const lastDate = rawLastDate instanceof Date ? rawLastDate.toISOString().slice(0, 10) : String(rawLastDate).slice(0, 10);
         if (String(overflow.sort_date) === lastDate) {
           const prefix = await db.query(
             `SELECT COUNT(*)::int AS count FROM (
