@@ -10,7 +10,7 @@ import { join } from "node:path";
 import crypto from "node:crypto";
 
 const {Pool}=pg;
-const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:3,idleTimeoutMillis:10000});
+const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:3,idleTimeoutMillis:10000,connectionTimeoutMillis:10000});
 const clients=new Map();
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
@@ -144,10 +144,11 @@ async function loop(){
  let processed=0;
  while(!stopping){
   let job;
-  try{job=await claimJob();}
-  catch(error){console.error("Thumbnail queue claim failed:",error?.message||error);await sleep(5000);continue;}
-  if(!job){await sleep(15000);continue;}
+  try{console.log("Checking video preview queue");job=await claimJob();}
+  catch(error){console.error("Thumbnail queue claim failed:",error?.stack||error);await sleep(5000);continue;}
+  if(!job){console.log("Video preview queue is empty; sleeping");await sleep(15000);continue;}
   try{
+   console.log("Claimed video preview job:",job.id,job.media_id);
    await processJob(job);processed++;
    console.log("Video thumbnail job completed; processed this run:",processed);
   }catch(error){
