@@ -33,7 +33,7 @@ function runFfmpeg(args){
   let errorText="";
   child.stderr.on("data",chunk=>{errorText=(errorText+chunk.toString()).slice(-5000);});
   child.on("error",reject);
-  child.on("close",code=>code===0?resolve(errorText):reject(new Error("FFmpeg exited "+code+": "+errorText)));
+  child.on("close",code=>code===0?resolve(errorText):reject(new Error("FFmpeg exited "+code+" (signal "+(child.signalCode||"none")+"): "+errorText)));
  });
 }
 function runFfmpegFromStream(args,inputStream){
@@ -42,7 +42,7 @@ function runFfmpegFromStream(args,inputStream){
   let errorText="";
   child.stderr.on("data",chunk=>{errorText=(errorText+chunk.toString()).slice(-5000);});
   child.on("error",reject);
-  child.on("close",code=>code===0?resolve():reject(new Error("FFmpeg stream transcode exited "+code+": "+errorText)));
+  child.on("close",code=>code===0?resolve():reject(new Error("FFmpeg stream transcode exited "+code+" (signal "+(child.signalCode||"none")+"): "+errorText)));
   inputStream.on("error",error=>child.stdin.destroy(error));
   child.stdin.on("error",error=>{if(error.code!=="EPIPE")console.warn("FFmpeg input stream:",error.message);});
   inputStream.pipe(child.stdin);
@@ -87,9 +87,9 @@ async function processJob(job){
   await pipeline(object.Body,createWriteStream(original));
   const duration=Math.max(0,Number(job.duration_seconds)||0);
   // Transcode the complete video for smooth 1080p preview; original upload remains untouched.
-  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",original,
+  await runFfmpeg(["-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-filter_complex_threads","1","-i",original,
    "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-   "-c:v","libx264","-preset","veryfast","-crf","27","-c:a","aac","-b:a","128k","-sn","-dn","-movflags","+faststart",preview]);
+   "-c:v","libx264","-threads","1","-preset","veryfast","-crf","27","-c:a","aac","-b:a","128k","-sn","-dn","-movflags","+faststart",preview]);
 
   // Sample frames across the preview and choose the brightest one. This avoids
   // black camera startup screens, fades and dark transitions at a fixed timestamp.
@@ -98,7 +98,7 @@ async function processJob(job){
   const framePattern=join(framesDir,"frame-%02d.jpg");
   let frameLog="";
   try{
-   frameLog=await runFfmpeg(["-hide_banner","-loglevel","info","-y","-i",preview,
+   frameLog=await runFfmpeg(["-hide_banner","-loglevel","info","-y","-threads","1","-filter_threads","1","-i",preview,
     "-vf","fps=1,scale=480:-2,signalstats,metadata=print",
     "-frames:v","8","-q:v","3",framePattern]);
   }catch(sampleError){
@@ -116,10 +116,10 @@ async function processJob(job){
    // Very short or variable-frame-rate clips may not yield an fps=1 sample.
    const frameTime=duration>0?Math.max(0,Math.min(5,duration-0.15)):1;
    try{
-    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-ss",String(frameTime),"-i",preview,
+    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-ss",String(frameTime),"-i",preview,
      "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
    }catch(frameError){
-    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-i",preview,
+    await runFfmpeg(["-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-i",preview,
      "-frames:v","1","-vf","scale=480:-2","-q:v","3",thumbnail]);
    }
   }
