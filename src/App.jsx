@@ -378,6 +378,7 @@ export default function App() {
     setUploading(false);setUploadText('');setUploadSpeed(0);setUploadSummary({done,skipped,failed,ignored,total:files.length});
     if(done||skipped||failed||ignored)notify('Добавлено: '+done+' · пропущено дублей: '+skipped+(ignored?' · неподдерживаемых: '+ignored:'')+(failed?' · ошибок: '+failed:''));
     await load();
+    if(targetFolderId){try{const folderData=await api('folder-items',{folderId:targetFolderId});setFolderItems(folderData.items||[]);}catch(e){setError(e.message||'Не удалось обновить папку после загрузки.');}}
   }
 
   function toggleSelected(id){
@@ -430,6 +431,7 @@ export default function App() {
         await api('bulk-move-date',{mediaIds:ids,captureAt});
         notify('Дата изменена у файлов: '+ids.length);
         setSelectedIds([]);await load();
+        if(currentFolder){const folderData=await api('folder-items',{folderId:currentFolder.id});setFolderItems(folderData.items||[]);}
       }else{
         await api(name==='favorite'?'bulk-favorite':'bulk-trash',{mediaIds:ids});
         notify(name==='favorite'?'Добавлено в избранное: '+ids.length:'Перемещено в корзину: '+ids.length);
