@@ -213,10 +213,10 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .folder-heading-actions,.folder-toolbar,.folder-card-actions,.folder-dialog>div:last-child{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
 .folder-card{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:10px 12px;min-width:0;box-shadow:var(--shadow)}
-.folder-card-open{width:100%;border:0;background:transparent;color:var(--ink);display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;text-align:left;gap:9px;padding:1px;min-height:42px}
+.folder-card-open{width:100%;border:0;background:transparent;color:var(--ink);display:flex;align-items:center;justify-content:space-between;text-align:left;gap:9px;padding:1px;min-height:42px}
 .folder-card-open b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .folder-card-open span{font-size:10px;color:var(--muted);white-space:nowrap}
-.folder-card-icon{width:30px;height:30px;border-radius:9px;background:var(--soft);color:var(--teal-dark);display:grid;place-items:center}.folder-card-icon svg{width:17px;height:17px}
+.folder-card-icon{display:none}
 .folder-card-actions{border-top:1px solid var(--line);padding-top:7px;margin-top:7px;justify-content:flex-end}
 .folder-card-actions span{margin-right:auto;display:flex;align-items:center;gap:5px;color:var(--teal-dark);font-size:11px}
 .folder-card-actions button{width:31px;height:31px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);color:var(--muted);display:grid;place-items:center}
