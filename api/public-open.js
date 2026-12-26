@@ -42,7 +42,7 @@ export default async function handler(req,res){
     const mediaId=String(req.query.id||"");
     if(!/^[a-f0-9]{48}$/i.test(token)||!mediaId)return res.status(404).end("Файл не найден.");
     const result=await pool.query(
-      `SELECT m.original_name,m.mime_type,m.object_key,m.storage_node_id,
+      `SELECT m.original_name,m.mime_type,m.media_type,m.object_key,m.preview_key,m.storage_node_id,
               n.name AS node_name,n.namespace,n.bucket_name
        FROM public.media_folder_items fi
        JOIN public.media_folders f ON f.id=fi.folder_id
@@ -57,8 +57,8 @@ export default async function handler(req,res){
     if(!row)return res.status(404).end("Файл не найден.");
     const {client,bucket}=storageConfig({name:row.node_name,namespace:row.namespace,bucket_name:row.bucket_name});
     const url=await getSignedUrl(client,new GetObjectCommand({
-      Bucket:bucket,Key:row.object_key,
-      ResponseContentType:row.mime_type||"application/octet-stream",
+      Bucket:bucket,Key:row.media_type==="video"?(row.preview_key||row.object_key):row.object_key,
+      ResponseContentType:row.media_type==="video"&&row.preview_key?"video/mp4":(row.mime_type||"application/octet-stream"),
       ResponseContentDisposition:"inline"
     }),{expiresIn:21600});
     res.setHeader("Cache-Control","no-store");
