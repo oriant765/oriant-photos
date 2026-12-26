@@ -89,7 +89,7 @@ async function processJob(job){
   // Transcode the complete video for smooth 1080p preview; original upload remains untouched.
   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-filter_complex_threads","1","-i",original,
    "-map","0:v:0","-map","0:a?","-map_metadata","0","-vf","scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-   "-c:v","libx264","-threads","1","-preset","ultrafast","-x264-params","rc-lookahead=0:sync-lookahead=0:ref=1:bframes=0:me=dia:subme=0","-crf","28","-c:a","aac","-b:a","128k","-sn","-dn","-max_muxing_queue_size","2048","-movflags","+faststart",preview]);
+   "-c:v","libx264","-threads","1","-preset","veryfast","-profile:v","main","-level:v","4.1","-pix_fmt","yuv420p","-crf","27","-maxrate","4M","-bufsize","8M","-c:a","aac","-b:a","96k","-ac","2","-sn","-dn","-max_muxing_queue_size","2048","-movflags","+faststart",preview]);
 
   // Sample frames across the preview and choose the brightest one. This avoids
   // black camera startup screens, fades and dark transitions at a fixed timestamp.
