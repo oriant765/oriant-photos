@@ -350,10 +350,12 @@ export default async function handler(req, res) {
           updated_at timestamptz NOT NULL DEFAULT now()
         )`);
         await db.query("CREATE INDEX IF NOT EXISTS video_thumbnail_jobs_queue_idx ON public.video_thumbnail_jobs(status,created_at)");
-        const job = await db.query("SELECT id,status FROM public.video_thumbnail_jobs WHERE media_id=$1",[row.id]);
+        const job = await db.query("SELECT id,status,attempts FROM public.video_thumbnail_jobs WHERE media_id=$1",[row.id]);
         if (!job.rows[0]) {
           await db.query("INSERT INTO public.video_thumbnail_jobs(id,owner_id,media_id,storage_node_id,object_key,duration_seconds,created_at) VALUES($1,$2,$3,$4,$5,$6,to_timestamp(0)) ON CONFLICT(media_id) DO NOTHING",
             [crypto.randomUUID(),user.id,row.id,row.storage_node_id,row.object_key,row.duration_seconds||null]);
+        } else if (job.rows[0].status === "failed" && Number(job.rows[0].attempts) >= 4) {
+          return send(res,422,{error:"Не удалось подготовить предпросмотр: исходный видеофайл повреждён или не читается. Оригинал можно скачать отдельно."});
         } else if (job.rows[0].status === "failed" || job.rows[0].status === "done") {
           await db.query("UPDATE public.video_thumbnail_jobs SET status='pending',attempts=0,locked_at=NULL,last_error=NULL,created_at=to_timestamp(0),updated_at=now() WHERE id=$1",[job.rows[0].id]);
         } else if (job.rows[0].status === "pending") {
