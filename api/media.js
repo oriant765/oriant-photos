@@ -6,7 +6,6 @@ import {
   S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { createPreviewStreamUrl } from "./preview-stream.js";
 
 const pool = globalThis.__oriantPhotosPool || new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -365,7 +364,15 @@ export default async function handler(req, res) {
         return send(res,202,{processing:true});
       }
       if (row.media_type === "video") {
-        return send(res,200,{url:createPreviewStreamUrl(row.id)});
+        const node = await getNode(db, row.storage_node_id);
+        const { client, bucket } = storageConfig(node);
+        const url = await getSignedUrl(client, new GetObjectCommand({
+          Bucket: bucket,
+          Key: row.preview_key || row.object_key,
+          ResponseContentType: "video/mp4",
+          ResponseContentDisposition: "inline"
+        }), { expiresIn: 21600 });
+        return send(res,200,{url});
       }
       const node = await getNode(db, row.storage_node_id);
       const { client, bucket } = storageConfig(node);
