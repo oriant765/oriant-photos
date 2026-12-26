@@ -92,7 +92,9 @@ export default async function handler(req, res) {
       if (overflow && pageRows.length) {
         const rawLastDate = pageRows[pageRows.length - 1].sort_date;
         const lastDate = rawLastDate instanceof Date ? rawLastDate.toISOString().slice(0, 10) : String(rawLastDate).slice(0, 10);
-        const rawOverflowDate = overflow.sort_date;\n        const overflowDate = rawOverflowDate instanceof Date ? rawOverflowDate.toISOString().slice(0, 10) : String(rawOverflowDate).slice(0, 10);\n        if (overflowDate === lastDate) {
+        const rawOverflowDate = overflow.sort_date;
+        const overflowDate = rawOverflowDate instanceof Date ? rawOverflowDate.toISOString().slice(0, 10) : String(rawOverflowDate).slice(0, 10);
+        if (overflowDate === lastDate) {
           const prefix = await db.query(
             `SELECT COUNT(*)::int AS count FROM (
                SELECT COALESCE(capture_at, created_at)::date AS sort_date
