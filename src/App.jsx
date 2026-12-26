@@ -251,7 +251,7 @@ export default function App() {
     finally{setPublicArchiveBusy(false);}
   }
   const shareTokenInUrl=new URLSearchParams(window.location.search).get('share');
-    useEffect(()=>{let active=true,timer=null;setPreviewUrl(null);if(selected&&token){const loadPreview=async()=>{try{const data=await api('preview',{mediaId:selected.id});if(!active)return;if(data.processing){timer=setTimeout(loadPreview,5000);return;}setPreviewUrl(data.url);}catch(e){if(active)setError(e.message);}};loadPreview();}return()=>{active=false;if(timer)clearTimeout(timer);}},[selected?.id,token,api]);
+    useEffect(()=>{let active=true,timer=null;setPreviewUrl(null);if(selected&&token){const loadPreview=async()=>{try{const data=await api('preview',{mediaId:selected.id});if(!active)return;if(data.processing){timer=setTimeout(loadPreview,15000);return;}setPreviewUrl(data.url);}catch(e){if(active)setError(e.message);}};loadPreview();}return()=>{active=false;if(timer)clearTimeout(timer);}},[selected?.id,token,api]);
 
   const load=useCallback(async()=>{
     if(!token){setItems([]);setStats(null);return;}
