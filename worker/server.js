@@ -83,6 +83,7 @@ async function processArchive(stream,user){
    const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:entry,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
    await up.done();
    if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,captureAt);
+   if(mimeType.startsWith("video/"))await enqueueVideoThumbnailJob(user.id,mediaId,node,key,null,null,null);
    await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[mediaId,user.id]);
    stats.uploaded++;
   }catch(error){
@@ -490,7 +491,7 @@ async function handleUpload(req,res,user,purpose){
         await up.done();
         if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,fields.last_modified?new Date(Number(fields.last_modified)).toISOString():null);
         let thumbnailQueued=false;
-        if(mimeType.startsWith("video/")&&Math.max(Number(fields.width)||0,Number(fields.height)||0)>1920){
+        if(mimeType.startsWith("video/")){
           try{await enqueueVideoThumbnailJob(user.id,mediaId,node,key,fields.width,fields.height,fields.duration);thumbnailQueued=true;}
           catch(error){console.error("Could not enqueue HD video thumbnail:",mediaId,error?.message||error);}
         }
