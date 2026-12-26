@@ -106,9 +106,9 @@ export default async function handler(req, res) {
           );
           const extra = await db.query(
             `SELECT id, original_name, mime_type, media_type, file_size_bytes, capture_at, width, height, duration_seconds, camera_make, camera_model, is_favorite, deleted_at, thumbnail_key, storage_node_id, created_at, COALESCE(capture_at, created_at)::date AS sort_date
-             FROM public.media_items WHERE ${where} AND COALESCE(capture_at, created_at)::date=${params.length + 1}
+             FROM public.media_items WHERE ${where} AND COALESCE(capture_at, created_at)::date=$${params.length + 1}
              ORDER BY COALESCE(capture_at, created_at) DESC, id DESC
-             OFFSET ${params.length + 2}`,
+             OFFSET $${params.length + 2}`,
             [...params, lastDate, Number(prefix.rows[0]?.count || limit)]
           );
           pageRows = [...pageRows, ...extra.rows];
