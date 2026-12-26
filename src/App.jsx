@@ -276,7 +276,6 @@ export default function App() {
   useEffect(()=>{window.scrollTo({top:0,behavior:'smooth'});},[page]);
 
   const refresh=()=>load();
-  const pageCount=Math.max(1,Math.ceil(totalItems/LIBRARY_PAGE_SIZE));
   const notify=(message)=>{setNotice(message);setTimeout(()=>setNotice(''),4200);};
   async function signIn(e){
     e.preventDefault();setAuthError('');
