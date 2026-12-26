@@ -135,27 +135,30 @@ async function processJob(job){
   console.log("Video thumbnail created:",job.media_id);
  }finally{await rm(work,{recursive:true,force:true}).catch(()=>{});}
 }
+let stopping=false;
+process.on("SIGTERM",()=>{stopping=true;console.log("Video thumbnail worker received SIGTERM; finishing current job before shutdown");});
+process.on("SIGINT",()=>{stopping=true;console.log("Video thumbnail worker received SIGINT; finishing current job before shutdown");});
 async function loop(){
  if(!ffmpegPath)throw new Error("ffmpeg-static binary is unavailable for this platform");
- await ensureTable();console.log("Oriant Photos video thumbnail batch started");
+ await ensureTable();console.log("Oriant Photos video thumbnail worker started in continuous mode");
  let processed=0;
- try{
-  while(true){
-   let job;
-   try{job=await claimJob();}
-   catch(error){console.error("Thumbnail queue claim failed:",error?.message||error);throw error;}
-   if(!job)break;
-   try{await processJob(job);processed++;}
-   catch(error){
-    console.error("Video thumbnail job failed:",job.media_id,error?.stack||error);
-    const terminal=Number(job.attempts)>=4;
-    await pool.query("UPDATE public.video_thumbnail_jobs SET status=$1,locked_at=NULL,last_error=$2,updated_at=now() WHERE id=$3",
-     [terminal?"failed":"pending",String(error?.message||error).slice(0,1000),job.id]).catch(()=>{});
-   }
+ while(!stopping){
+  let job;
+  try{job=await claimJob();}
+  catch(error){console.error("Thumbnail queue claim failed:",error?.message||error);await sleep(5000);continue;}
+  if(!job){await sleep(15000);continue;}
+  try{
+   await processJob(job);processed++;
+   console.log("Video thumbnail job completed; processed this run:",processed);
+  }catch(error){
+   console.error("Video thumbnail job failed:",job.media_id,error?.stack||error);
+   const terminal=Number(job.attempts)>=4;
+   await pool.query("UPDATE public.video_thumbnail_jobs SET status=$1,locked_at=NULL,last_error=$2,created_at=CASE WHEN $1='pending' THEN now() ELSE created_at END,updated_at=now() WHERE id=$3",
+    [terminal?"failed":"pending",String(error?.message||error).slice(0,1000),job.id]).catch(()=>{});
+   await sleep(2000);
   }
-  console.log("Video thumbnail batch finished; processed:",processed);
- }finally{
-  await pool.end().catch(()=>{});
  }
+ await pool.end().catch(()=>{});
+ console.log("Video thumbnail worker stopped; processed:",processed);
 }
-loop().catch(error=>{console.error("Video thumbnail batch failed:",error);process.exit(1);});
+loop().catch(error=>{console.error("Video thumbnail worker failed:",error);process.exit(1);});
