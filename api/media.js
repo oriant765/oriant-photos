@@ -82,13 +82,37 @@ export default async function handler(req, res) {
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const countResult = await db.query(`SELECT COUNT(*)::int AS total FROM public.media_items WHERE ${where}`, params);
       const result = await db.query(
-        `SELECT id, original_name, mime_type, media_type, file_size_bytes, capture_at, width, height, duration_seconds, camera_make, camera_model, is_favorite, deleted_at, thumbnail_key, storage_node_id, created_at
+        `SELECT id, original_name, mime_type, media_type, file_size_bytes, capture_at, width, height, duration_seconds, camera_make, camera_model, is_favorite, deleted_at, thumbnail_key, storage_node_id, created_at, COALESCE(capture_at, created_at)::date AS sort_date
          FROM public.media_items WHERE ${where}
-         ORDER BY COALESCE(capture_at, created_at) DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
+         ORDER BY COALESCE(capture_at, created_at) DESC, id DESC LIMIT ${limit + 1} OFFSET ${offset}`,
         params
       );
+      let pageRows = result.rows.slice(0, limit);
+      const overflow = result.rows[limit];
+      if (overflow && pageRows.length) {
+        const lastDate = String(pageRows[pageRows.length - 1].sort_date);
+        if (String(overflow.sort_date) === lastDate) {
+          const prefix = await db.query(
+            `SELECT COUNT(*)::int AS count FROM (
+               SELECT COALESCE(capture_at, created_at)::date AS sort_date
+               FROM public.media_items WHERE ${where}
+               ORDER BY COALESCE(capture_at, created_at) DESC, id DESC
+               LIMIT ${params.length + 1}
+             ) page_prefix WHERE sort_date=${params.length + 2}`,
+            [...params, offset + limit, lastDate]
+          );
+          const extra = await db.query(
+            `SELECT id, original_name, mime_type, media_type, file_size_bytes, capture_at, width, height, duration_seconds, camera_make, camera_model, is_favorite, deleted_at, thumbnail_key, storage_node_id, created_at, COALESCE(capture_at, created_at)::date AS sort_date
+             FROM public.media_items WHERE ${where} AND COALESCE(capture_at, created_at)::date=${params.length + 1}
+             ORDER BY COALESCE(capture_at, created_at) DESC, id DESC
+             OFFSET ${params.length + 2}`,
+            [...params, lastDate, Number(prefix.rows[0]?.count || limit)]
+          );
+          pageRows = [...pageRows, ...extra.rows];
+        }
+      }
       const nodePromises = new Map();
-      const items = await Promise.all(result.rows.map(async row => {
+      const items = await Promise.all(pageRows.map(async row => {
         let thumbnailUrl = null;
         if (row.thumbnail_key && row.storage_node_id) {
           try {
@@ -104,7 +128,7 @@ export default async function handler(req, res) {
         }
         return { ...row, thumbnail_url: thumbnailUrl };
       }));
-      return send(res, 200, { items, total: countResult.rows[0]?.total || 0 });
+      return send(res, 200, { items, total: countResult.rows[0]?.total || 0, nextOffset: offset + items.length, hasMore: offset + items.length < Number(countResult.rows[0]?.total || 0) });
     }
 
     const body = req.body || {};
