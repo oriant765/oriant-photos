@@ -88,7 +88,7 @@ async function processJob(job){
   const duration=Math.max(0,Number(job.duration_seconds)||0);
   // Transcode the complete video for smooth 1080p preview; original upload remains untouched.
   await runFfmpeg(["-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-filter_complex_threads","1","-i",original,
-   "-vf","scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+   "-vf","scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
    "-c:v","libx264","-threads","1","-preset","ultrafast","-x264-params","rc-lookahead=0:sync-lookahead=0:ref=1:bframes=0:me=dia:subme=0","-crf","28","-c:a","aac","-b:a","128k","-sn","-dn","-movflags","+faststart",preview]);
 
   // Sample frames across the preview and choose the brightest one. This avoids
