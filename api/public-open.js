@@ -1,5 +1,6 @@
 import pg from "pg";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const {Pool}=pg;
 const pool=globalThis.__oriantPhotosOpenPool||new Pool({
@@ -55,26 +56,14 @@ export default async function handler(req,res){
     const row=result.rows[0];
     if(!row)return res.status(404).end("Файл не найден.");
     const {client,bucket}=storageConfig({name:row.node_name,namespace:row.namespace,bucket_name:row.bucket_name});
-    const range=typeof req.headers.range==="string"?req.headers.range:undefined;
-    const object=await client.send(new GetObjectCommand({
-      Bucket:bucket,Key:row.object_key,...(range?{Range:range}:{})
-    }));
-    const fallback=String(row.original_name||"file").replace(/[^\x20-\x7E]|[\r\n"]/g,"_");
-    res.status(object.ContentRange?206:200);
-    res.setHeader("Content-Type",row.mime_type||"application/octet-stream");
-    res.setHeader("Content-Disposition",`inline; filename="${fallback}"; filename*=UTF-8''${encodedFilename(row.original_name)}`);
-    res.setHeader("Accept-Ranges","bytes");
-    res.setHeader("Cache-Control","private, no-store");
-    if(object.ContentLength!=null)res.setHeader("Content-Length",String(object.ContentLength));
-    if(object.ContentRange)res.setHeader("Content-Range",object.ContentRange);
-    if(req.method==="HEAD"){res.end();return;}
-    if(object.Body&&typeof object.Body.pipe==="function"){
-      object.Body.on("error",error=>{console.error("Public open stream:",error);if(!res.headersSent)res.status(502);res.end();});
-      object.Body.pipe(res);
-    }else{
-      const bytes=await object.Body.transformToByteArray();
-      res.end(Buffer.from(bytes));
-    }
+    const url=await getSignedUrl(client,new GetObjectCommand({
+      Bucket:bucket,Key:row.object_key,
+      ResponseContentType:row.mime_type||"application/octet-stream",
+      ResponseContentDisposition:"inline"
+    }),{expiresIn:21600});
+    res.setHeader("Cache-Control","no-store");
+    res.setHeader("Location",url);
+    return res.status(302).end();
   }catch(error){
     console.error("Public open API:",error);
     if(!res.headersSent)return res.status(500).end("Не удалось открыть оригинал.");
