@@ -92,7 +92,7 @@ export default async function handler(req, res) {
       if (overflow && pageRows.length) {
         const rawLastDate = pageRows[pageRows.length - 1].sort_date;
         const lastDate = rawLastDate instanceof Date ? rawLastDate.toISOString().slice(0, 10) : String(rawLastDate).slice(0, 10);
-        if (String(overflow.sort_date) === lastDate) {
+        const rawOverflowDate = overflow.sort_date;\n        const overflowDate = rawOverflowDate instanceof Date ? rawOverflowDate.toISOString().slice(0, 10) : String(rawOverflowDate).slice(0, 10);\n        if (overflowDate === lastDate) {
           const prefix = await db.query(
             `SELECT COUNT(*)::int AS count FROM (
                SELECT COALESCE(capture_at, created_at)::date AS sort_date
@@ -112,6 +112,25 @@ export default async function handler(req, res) {
           pageRows = [...pageRows, ...extra.rows];
         }
       }
+      const dayCounts = await db.query(
+        `SELECT COALESCE(capture_at, created_at)::date AS sort_date, COUNT(*)::int AS day_count
+         FROM public.media_items WHERE ${where}
+         GROUP BY COALESCE(capture_at, created_at)::date
+         ORDER BY COALESCE(capture_at, created_at)::date DESC`,
+        params
+      );
+      let pageCount = 0, pageFill = 0;
+      for (const day of dayCounts.rows) {
+        const dayCount = Number(day.day_count) || 0;
+        if (!dayCount) continue;
+        if (!pageFill || pageFill + dayCount > limit) {
+          pageCount++;
+          pageFill = dayCount;
+        } else {
+          pageFill += dayCount;
+        }
+      }
+      pageCount = Math.max(1, pageCount);
       const nodePromises = new Map();
       const items = await Promise.all(pageRows.map(async row => {
         let thumbnailUrl = null;
@@ -129,7 +148,7 @@ export default async function handler(req, res) {
         }
         return { ...row, thumbnail_url: thumbnailUrl };
       }));
-      return send(res, 200, { items, total: countResult.rows[0]?.total || 0, nextOffset: offset + items.length, hasMore: offset + items.length < Number(countResult.rows[0]?.total || 0) });
+      return send(res, 200, { items, total: countResult.rows[0]?.total || 0, pageCount, nextOffset: offset + items.length, hasMore: offset + items.length < Number(countResult.rows[0]?.total || 0) });
     }
 
     const body = req.body || {};
