@@ -341,13 +341,30 @@ export default async function handler(req, res) {
       const media = await db.query("SELECT id,storage_node_id,object_key,preview_key,original_name,mime_type,media_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL", [body.mediaId,user.id]);
       if (!media.rows[0]) return send(res, 404, { error: "Файл не найден." });
       const row = media.rows[0];
+      if (row.media_type === "video" && !row.preview_key) {
+        await db.query(`CREATE TABLE IF NOT EXISTS public.video_thumbnail_jobs (
+          id uuid PRIMARY KEY, owner_id uuid NOT NULL, media_id uuid NOT NULL UNIQUE,
+          storage_node_id uuid NOT NULL, object_key text NOT NULL, duration_seconds double precision,
+          status text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0,
+          locked_at timestamptz, last_error text, created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )`);
+        await db.query("CREATE INDEX IF NOT EXISTS video_thumbnail_jobs_queue_idx ON public.video_thumbnail_jobs(status,created_at)");
+        const job = await db.query("SELECT id,status FROM public.video_thumbnail_jobs WHERE media_id=$1",[row.id]);
+        if (!job.rows[0]) {
+          await db.query("INSERT INTO public.video_thumbnail_jobs(id,owner_id,media_id,storage_node_id,object_key,duration_seconds) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
+            [crypto.randomUUID(),user.id,row.id,row.storage_node_id,row.object_key,row.duration_seconds||null]);
+        } else if (job.rows[0].status === "failed" || job.rows[0].status === "done") {
+          await db.query("UPDATE public.video_thumbnail_jobs SET status='pending',attempts=0,locked_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1",[job.rows[0].id]);
+        }
+        return send(res,202,{processing:true});
+      }
       const node = await getNode(db, row.storage_node_id);
       const { client, bucket } = storageConfig(node);
-      const use1080Preview = row.media_type === "video" && !!row.preview_key;
       const url = await getSignedUrl(client, new GetObjectCommand({
         Bucket: bucket,
-        Key: use1080Preview ? row.preview_key : row.object_key,
-        ResponseContentType: use1080Preview ? "video/mp4" : (row.mime_type || "application/octet-stream"),
+        Key: row.preview_key || row.object_key,
+        ResponseContentType: row.media_type === "video" ? "video/mp4" : (row.mime_type || "application/octet-stream"),
         ResponseContentDisposition: "inline"
       }), { expiresIn: 21600 });
       return send(res,200,{url});
