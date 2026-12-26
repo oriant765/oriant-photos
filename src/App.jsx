@@ -198,6 +198,8 @@ export default function App() {
   const [selectedIds,setSelectedIds]=useState([]),[selectedDate,setSelectedDate]=useState(()=>new Date().toISOString().slice(0,10)),[bulkBusy,setBulkBusy]=useState(false),[archiveProgress,setArchiveProgress]=useState(null);
   const [folders,setFolders]=useState([]),[currentFolder,setCurrentFolder]=useState(null),[folderItems,setFolderItems]=useState([]),[folderName,setFolderName]=useState(''),[folderDialog,setFolderDialog]=useState(false),[folderPicker,setFolderPicker]=useState(false),[folderShareLink,setFolderShareLink]=useState(''),[addSelectionAfterCreate,setAddSelectionAfterCreate]=useState(false),[publicFolder,setPublicFolder]=useState(null),[publicLoading,setPublicLoading]=useState(false),[publicError,setPublicError]=useState(''),[publicSelected,setPublicSelected]=useState(null),[publicArchiveBusy,setPublicArchiveBusy]=useState(false);
   const suppressOpenRef=useRef(false),modalTouchRef=useRef(null),loadRequestRef=useRef(0),longPressTimerRef=useRef(null),longPressTriggeredRef=useRef(false);
+  const pageOffsetsRef=useRef([0]);
+  const [hasMorePages,setHasMorePages]=useState(false);
   const inputRef=useRef(null),zipInputRef=useRef(null);
   const token=session?.access_token;
   useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('oriant-photos-theme',theme)}catch{}},[theme]);
@@ -256,10 +258,15 @@ export default function App() {
     const requestId=++loadRequestRef.current;
     setLoading(true);setError('');
     try {
-      const params={view,limit:LIBRARY_PAGE_SIZE,offset:page*LIBRARY_PAGE_SIZE};
+      if(page===0)pageOffsetsRef.current=[0];
+      const offset=pageOffsetsRef.current[page]??(page*LIBRARY_PAGE_SIZE);
+      const params={view,limit:LIBRARY_PAGE_SIZE,offset};
       if(type!=='all'&&view==='all')params.type=type;
       const [list,summary]=await Promise.all([api('',{},'GET',params),api('stats',{},'POST')]);
       if(requestId!==loadRequestRef.current)return;
+      pageOffsetsRef.current[page+1]=Number(list.nextOffset??(offset+(list.items||[]).length));
+      pageOffsetsRef.current.length=page+2;
+      setHasMorePages(Boolean(list.hasMore));
       setItems(list.items||[]);setTotalItems(Number(list.total)||0);setStats(summary);
     } catch(e){if(requestId===loadRequestRef.current)setError(e.message);}
     finally{if(requestId===loadRequestRef.current)setLoading(false);}
@@ -540,13 +547,17 @@ export default function App() {
     const targetIndex=currentIndex+delta;
     if(targetIndex>=0&&targetIndex<visibleItems.length){setSelected(visibleItems[targetIndex]);return;}
     const nextPage=page+(delta>0?1:-1);
-    if(nextPage<0||nextPage>=pageCount)return;
+    if(nextPage<0|| (delta>0&&!hasMorePages))return;
     try{
-      const params={view,limit:LIBRARY_PAGE_SIZE,offset:nextPage*LIBRARY_PAGE_SIZE};
+      const offset=pageOffsetsRef.current[nextPage]??(nextPage*LIBRARY_PAGE_SIZE);
+      const params={view,limit:LIBRARY_PAGE_SIZE,offset};
       if(type!=='all'&&view==='all')params.type=type;
       const list=await api('',{},'GET',params);
       const nextItems=list.items||[];
       if(!nextItems.length)return;
+      pageOffsetsRef.current[nextPage+1]=Number(list.nextOffset??(offset+nextItems.length));
+      pageOffsetsRef.current.length=nextPage+2;
+      setHasMorePages(Boolean(list.hasMore));
       setItems(nextItems);setPage(nextPage);setSelected(delta>0?nextItems[0]:nextItems[nextItems.length-1]);
     }catch(error){setError(error.message||'Не удалось открыть следующую страницу медиатеки.');}
   }
@@ -611,7 +622,7 @@ export default function App() {
 
       <div className="photo-library-toolbar"><div className="photo-filter-tabs"><button className={view==='all'?'active':''} onClick={()=>{setView('all');setType('all');setPage(0);setSelectedDay(null)}}>Все файлы</button><button className={view==='favorites'?'active':''} onClick={()=>{setView('favorites');setType('all');setPage(0);setSelectedDay(null)}}><Heart size={14}/> Избранное</button><button className={view==='trash'?'active':''} onClick={()=>{setView('trash');setType('all');setPage(0);setSelectedDay(null)}}><Trash2 size={14}/> Корзина</button></div><div className="photo-type-filter"><button className={type==='all'?'active':''} onClick={()=>{setType('all');setPage(0)}}>Все</button><button className={type==='image'?'active':''} onClick={()=>{setType('image');setPage(0)}}>Фото</button><button className={type==='video'?'active':''} onClick={()=>{setType('video');setPage(0)}}>Видео</button></div></div>
       {loading?<div className="photo-empty"><LoaderCircle className="spin" size={25}/><p>Загружаем медиатеку…</p></div>:visibleItems.length===0?<div className="photo-empty"><div className="photo-empty-icon"><ImagePlus size={25}/></div><h3>{view==='trash'?'Корзина пуста':'Здесь пока нет файлов'}</h3><p>{view==='trash'?'Удалённые файлы появятся здесь.':'Перейди во вкладку «Загрузить», чтобы добавить фотографии, видео или ZIP-архив.'}</p><button className="photo-primary-btn" onClick={()=>setActiveTab('upload')}><CloudUpload size={16}/> Перейти к загрузке</button></div>:<div className="photo-date-groups">{groupedItems.map(group=><section className="photo-date-group" key={group.key}><div className="photo-date-heading"><h3>{group.title}</h3><button type="button" className="date-select-toggle" onClick={()=>toggleDateSelection(group.items)} aria-label="Выбрать все файлы этой даты" title="Выбрать все файлы этой даты"><CheckSquare size={16}/></button><span>{group.items.length} {group.items.length===1?'файл':group.items.length<5?'файла':'файлов'}</span></div><div className="photo-media-grid">{group.items.map(item=><article className={'photo-media-card '+(selectedIds.includes(item.id)?'is-selected':'')} key={item.id}><button className="photo-media-preview" onPointerDown={()=>{longPressTriggeredRef.current=false;clearTimeout(longPressTimerRef.current);longPressTimerRef.current=setTimeout(()=>{longPressTriggeredRef.current=true;suppressOpenRef.current=true;toggleSelected(item.id);},480);}} onPointerUp={()=>clearTimeout(longPressTimerRef.current)} onPointerLeave={()=>clearTimeout(longPressTimerRef.current)} onPointerCancel={()=>clearTimeout(longPressTimerRef.current)} onClick={()=>{if(longPressTriggeredRef.current){longPressTriggeredRef.current=false;return;}if(selectedIds.length){toggleSelected(item.id);return;}setSelected(item);}}>{item.thumbnail_url?<img src={item.thumbnail_url} loading={prioritizedThumbnailIds.has(item.id)?'eager':'lazy'} decoding="async" fetchPriority={prioritizedThumbnailIds.has(item.id)?'high':'auto'} alt={item.original_name}/>:<div className="photo-thumb-fallback">{item.media_type==='video'?<Video/>:<Images/>}</div>}{item.media_type==='video'&&<span className="photo-video-chip"><Film size={12}/>{item.duration_seconds?Math.floor(item.duration_seconds/60)+':'+String(Math.floor(item.duration_seconds%60)).padStart(2,'0'):'Видео'}</span>}</button><div className="photo-media-info"><div><b title={item.original_name}>{item.original_name}</b><span>{formatBytes(item.file_size_bytes)}</span></div><button className={'photo-favorite '+(item.is_favorite?'favorited':'')} onClick={()=>action('favorite',item,!item.is_favorite)} title="Избранное"><Heart size={16} fill={item.is_favorite?'currentColor':'none'}/></button></div>{view==='trash'&&<div className="photo-trash-actions"><button onClick={()=>action('restore',item)}><RotateCcw size={13}/>Восстановить</button><button onClick={()=>action('delete-permanently',item)}><Trash2 size={13}/>Удалить навсегда</button></div>}</article>)}</div></section>)}</div>}
-      {!loading&&totalItems>LIBRARY_PAGE_SIZE&&<div className="photo-pagination"><button className="photo-secondary-btn" onClick={()=>setPage(p=>Math.max(0,p-1))} disabled={page===0}><ChevronLeft size={16}/> Назад</button><span>Страница <b>{page+1}</b> из <b>{pageCount}</b> · {totalItems} файлов</span><button className="photo-secondary-btn" onClick={()=>setPage(p=>Math.min(pageCount-1,p+1))} disabled={page>=pageCount-1}>Старее <ChevronRight size={16}/></button></div>}
+      {!loading&&(page>0||hasMorePages)&&<div className="photo-pagination"><button className="photo-secondary-btn" onClick={()=>setPage(p=>Math.max(0,p-1))} disabled={page===0}><ChevronLeft size={16}/> Новее</button><span>Страница <b>{page+1}</b> · {totalItems} файлов</span><button className="photo-secondary-btn" onClick={()=>setPage(p=>p+1)} disabled={!hasMorePages}>Старее <ChevronRight size={16}/></button></div>}
     </section>}
     {activeTab==='folders'&&<section className="photo-panel tab-panel">
       <div className="photo-panel-heading"><div><h2>{currentFolder?currentFolder.name:'Мои папки'}</h2><p>{currentFolder?'Файлы в этой папке':'Создавай альбомы и собирай в них выбранные фото и видео.'}</p></div><div className="folder-heading-actions">{currentFolder&&<button className="photo-secondary-btn" onClick={()=>{setCurrentFolder(null);setFolderItems([]);setFolderShareLink('');}}><ChevronLeft size={16}/> Все папки</button>}<button className="photo-primary-btn" onClick={()=>setFolderDialog(true)}><FolderPlus size={16}/> Создать папку</button></div></div>
