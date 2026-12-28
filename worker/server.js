@@ -72,7 +72,7 @@ async function processArchive(stream,user){
   const base=rawPath.split("/").filter(Boolean).pop()||"";
   const fileName=safeName(base),mimeType=mediaMime(fileName),size=Number(entry.vars?.uncompressedSize||0);
   if(!mimeType||!size){entry.autodrain();stats.ignored++;continue;}
-  if(size>5*1024**3){entry.autodrain();stats.failed++;continue;}
+  
   expanded+=size;
   let mediaId=null,node=null,key=null;
   try{
@@ -140,7 +140,7 @@ async function ensureMediaUploadTables(){
 async function initMediaUpload(req,res,user){
  await ensureMediaUploadTables();
  const body=await readJsonBody(req),fileName=safeName(body.fileName),size=Number(body.size),mimeType=String(body.mimeType||"application/octet-stream");
- if(!Number.isSafeInteger(size)||size<1||size>5*1024**3)return json(res,413,{error:"Файл должен быть размером не более 5 ГБ."});
+ if(!Number.isSafeInteger(size)||size<1)return json(res,400,{error:"Некорректный размер файла."});
 
  const node=await chooseNode(),{client,bucket}=clientFor(node),uploadId=crypto.randomUUID();
  const mediaId=crypto.randomUUID(),key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
