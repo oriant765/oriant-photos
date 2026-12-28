@@ -52,7 +52,7 @@ async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
   await db.query(`INSERT INTO public.media_items
    (id,owner_id,original_name,mime_type,media_type,file_size_bytes,storage_node_id,object_key,capture_at,width,height,duration_seconds,camera_make,camera_model,status)
    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
-   [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/")?"image":mimeType.startsWith("video/")?"video":"other",size,node.id,key,meta.captureAt||null,meta.width||null,meta.height||null,meta.duration||null,meta.cameraMake||null,meta.cameraModel||null]);
+   [mediaId,user.id,fileName,mimeType,meta.mediaType||(mimeType.startsWith("image/")?"image":mimeType.startsWith("video/")?"video":"other"),size,node.id,key,meta.captureAt||null,meta.width||null,meta.height||null,meta.duration||null,meta.cameraMake||null,meta.cameraModel||null]);
   await db.query("COMMIT");
   return mediaId;
  }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}
@@ -146,7 +146,7 @@ async function initMediaUpload(req,res,user){
  const mediaId=crypto.randomUUID(),key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
  const captureAt=body.captureAt?new Date(body.captureAt):null;
  const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
- const reserved=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel});
+ const reserved=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel,mediaType:body.purpose==="drive"?"other":undefined});
  if(!reserved)return json(res,409,{code:"DUPLICATE_FILE",duplicate:true,error:"Файл с таким названием уже есть в архиве: "+fileName});
  let created;
  try{
@@ -208,13 +208,15 @@ async function completeMediaUpload(req,res,user){
  if(!node)throw new Error("Storage bucket is unavailable");
  const {client,bucket}=clientFor(node);
  await client.send(new CompleteMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id,MultipartUpload:{Parts:parts.map(p=>({PartNumber:Number(p.part_number),ETag:p.etag}))}}));
- if(session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i)){
+ const mediaRow=await pool.query("SELECT media_type FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
+ const mediaType=mediaRow.rows[0]?.media_type;
+ if(mediaType==="image"&&session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i)){
   await enqueueMetadataJob(user.id,session.media_id,node,session.object_key,null);
  }
  let thumbnailQueued=false;
  const videoMeta=await pool.query("SELECT width,height,duration_seconds FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
  const dimensions=videoMeta.rows[0]||{};
- if(/\.(mp4|m4v|mov|mkv|avi|webm|3gp|mts|m2ts|3g2)$/i.test(session.original_name)){
+ if(mediaType==="video"&&/\.(mp4|m4v|mov|mkv|avi|webm|3gp|mts|m2ts|3g2)$/i.test(session.original_name)){
   await enqueueVideoThumbnailJob(user.id,session.media_id,node,session.object_key,dimensions.duration_seconds);
   thumbnailQueued=true;
  }

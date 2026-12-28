@@ -33,7 +33,7 @@ function uploadWithProgress(url,form,token,onProgress){
 }
 
 
-async function uploadMultipartParts({file,token,uploadId,partSize,endpoint,onProgress,errorLabel,retryDelay=800}){
+async function uploadMultipartParts({file,token,uploadId,partSize,endpoint,onProgress,errorLabel,retryDelay=800,partConcurrency=2}){
   const partCount=Math.ceil(file.size/partSize);
   const progressByPart=new Map();
   let nextPart=1,fatalError=null;
@@ -73,18 +73,18 @@ async function uploadMultipartParts({file,token,uploadId,partSize,endpoint,onPro
       catch(error){fatalError=error;return;}
     }
   };
-  await Promise.all(Array.from({length:Math.min(2,partCount)},()=>worker()));
+  await Promise.all(Array.from({length:Math.min(Math.max(1,Math.floor(partConcurrency)||2),partCount)},()=>worker()));
   if(fatalError)throw fatalError;
 }
 
-async function uploadMediaInChunks(file,token,metadata,onProgress){
+async function uploadMediaInChunks(file,token,metadata,onProgress,partConcurrency=2){
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   const initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size,mimeType:file.type,...metadata})});
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok){const error=new Error(initData.error||'Не удалось начать загрузку файла.');if(initData.code==='DUPLICATE_FILE'||initData.duplicate===true){error.code='DUPLICATE_FILE';error.duplicate=true;}throw error;}
   const uploadId=initData.uploadId,partSize=Number(initData.partSize)||20*1024*1024;
   try{
-    await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/media-upload/part',onProgress,errorLabel:'файла'});
+    await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/media-upload/part',onProgress,errorLabel:'файла',partConcurrency});
     const completeResponse=await fetch(WORKER_URL+'/media-upload/complete',{method:'POST',headers,body:JSON.stringify({uploadId})});
     const completeData=await completeResponse.json().catch(()=>({}));
     if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку файла.');
@@ -231,12 +231,13 @@ export default function App() {
     let done=0,failed=0,next=0;
     const uploadOne=async(file)=>{try{
       if(!file.size||file.size>5*1024**3)throw new Error('Размер должен быть от 1 байта до 5 ГБ.');
-      const created=await uploadMediaInChunks(file,token,{},({loaded})=>setDriveUploadProgress(current=>({...current,current:file.name,loaded:Math.min(file.size,Number(loaded)||0),size:file.size})));
+      const partConcurrency=files.length===1?8:files.length<=4?4:2;
+      const created=await uploadMediaInChunks(file,token,{purpose:'drive'},({loaded})=>setDriveUploadProgress(current=>({...current,current:file.name,loaded:Math.min(file.size,Number(loaded)||0),size:file.size})),partConcurrency);
       await api('file-add',{mediaId:created.mediaId,folderId:targetFolderId});done++;
     }catch(e){failed++;setError(file.name+': '+(e.message||'Ошибка загрузки.'));}
     finally{setDriveUploadProgress(current=>({...current,done:current.done+1,current:file.name}));}};
     const runner=async()=>{while(true){const index=next++;if(index>=files.length)return;await uploadOne(files[index]);}};
-    await Promise.all(Array.from({length:Math.min(3,files.length)},runner));
+    await Promise.all(Array.from({length:Math.min(4,files.length)},runner));
     setDriveUploading(false);await loadDriveFolder(targetFolderId);notify('Загружено файлов: '+done+(failed?' · ошибок: '+failed:''));
   }
   async function downloadDriveFile(item){try{const data=await api('download',{mediaId:item.id});const link=document.createElement('a');link.href=data.url;link.download=item.original_name||'file';document.body.appendChild(link);link.click();link.remove();}catch(e){setError(e.message||'Не удалось скачать файл.');}}
@@ -382,7 +383,8 @@ export default function App() {
         const meta=await readFileMetadata(file);
         if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
         updateStage('Загрузка частями: '+file.name);
-        const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer);
+        const partConcurrency=files.length===1?8:files.length<=4?4:2;
+        const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer,partConcurrency);
         mediaId=created.mediaId;
         if(targetFolderId&&mediaId)await api('folder-add',{folderId:targetFolderId,mediaIds:[mediaId]});
         const highResolutionVideo=file.type.startsWith('video/')&&created.thumbnailQueued===true;

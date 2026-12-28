@@ -71,7 +71,8 @@ export default async function handler(req, res) {
       const q = String(req.query.q || "").slice(0, 160);
       const type = String(req.query.type || "");
       const params = [user.id];
-      let where = "owner_id=$1 AND status='ready' AND media_type IN ('image','video')";
+      await db.query(`CREATE TABLE IF NOT EXISTS public.drive_files (media_id uuid PRIMARY KEY REFERENCES public.media_items(id) ON DELETE CASCADE,owner_id text NOT NULL,folder_id uuid,created_at timestamptz NOT NULL DEFAULT now())`);
+      let where = "owner_id=$1 AND status='ready' AND media_type IN ('image','video') AND NOT EXISTS (SELECT 1 FROM public.drive_files df WHERE df.media_id=media_items.id AND df.owner_id=$1)";
       if (view === "trash") where += " AND deleted_at IS NOT NULL";
       else {
         where += " AND deleted_at IS NULL";
