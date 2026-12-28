@@ -112,6 +112,18 @@ async function cleanupExpiredUploadSessions(){
   await pool.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2 AND status='uploading'",[session.media_id,session.owner_id]).catch(()=>{});
   await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[session.id]).catch(()=>{});
  }
+ // Remove abandoned reservations created just before a worker crash, when no multipart session was persisted.
+ const orphaned=await pool.query(`SELECT m.id,m.owner_id,m.storage_node_id,m.object_key
+  FROM public.media_items m
+  WHERE m.status='uploading' AND m.created_at < now()-interval '1 hour'
+   AND NOT EXISTS (SELECT 1 FROM public.media_upload_sessions s WHERE s.media_id=m.id)
+  ORDER BY m.created_at ASC LIMIT 100`);
+ for(const item of orphaned.rows){
+  const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[item.storage_node_id]);
+  const node=nodeResult.rows[0];
+  if(node){const {client,bucket}=clientFor(node);await client.send(new DeleteObjectCommand({Bucket:bucket,Key:item.object_key})).catch(error=>console.error("Orphan upload object cleanup failed:",error?.message||error));}
+  await pool.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2 AND status='uploading'",[item.id,item.owner_id]).catch(()=>{});
+ }
  const archives=await pool.query("SELECT * FROM public.archive_upload_sessions WHERE created_at < now()-interval '30 minutes' ORDER BY created_at ASC LIMIT 100");
  for(const session of archives.rows){
   const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[session.storage_node_id]);
