@@ -289,9 +289,10 @@ export default function App() {
       pageOffsetsRef.current[page+1]=Number(list.nextOffset??(offset+(list.items||[]).length));
       pageOffsetsRef.current.length=page+2;
       const morePages=Boolean(list.hasMore);
+      const total=Number(list.total)||0;
       setHasMorePages(morePages);
-      setTotalPages(morePages?Math.max(page+2,Number(list.pageCount)||1):page+1);
-      setItems(list.items||[]);setTotalItems(Number(list.total)||0);setStats(summary);
+      setTotalPages(Math.max(page+1,Math.ceil(total/LIBRARY_PAGE_SIZE)));
+      setItems(list.items||[]);setTotalItems(total);setStats(summary);
     } catch(e){if(requestId===loadRequestRef.current)setError(e.message);}
     finally{if(requestId===loadRequestRef.current)setLoading(false);}
   },[token,view,type,page,api]);
@@ -582,8 +583,10 @@ export default function App() {
       pageOffsetsRef.current[nextPage+1]=Number(list.nextOffset??(offset+nextItems.length));
       pageOffsetsRef.current.length=nextPage+2;
       const morePages=Boolean(list.hasMore);
+      const total=Number(list.total)||0;
       setHasMorePages(morePages);
-      setTotalPages(morePages?Math.max(nextPage+2,Number(list.pageCount)||1):nextPage+1);
+      setTotalPages(Math.max(nextPage+1,Math.ceil(total/LIBRARY_PAGE_SIZE)));
+      setTotalItems(total);
       setItems(nextItems);setPage(nextPage);setSelected(delta>0?nextItems[0]:nextItems[nextItems.length-1]);
     }catch(error){setError(error.message||'Не удалось открыть следующую страницу медиатеки.');}
   }
