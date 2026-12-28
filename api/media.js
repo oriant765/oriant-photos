@@ -71,7 +71,7 @@ export default async function handler(req, res) {
       const q = String(req.query.q || "").slice(0, 160);
       const type = String(req.query.type || "");
       const params = [user.id];
-      let where = "owner_id=$1 AND status='ready'";
+      let where = "owner_id=$1 AND status='ready' AND media_type IN ('image','video')";
       if (view === "trash") where += " AND deleted_at IS NOT NULL";
       else {
         where += " AND deleted_at IS NULL";

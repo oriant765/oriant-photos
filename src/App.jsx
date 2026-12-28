@@ -634,8 +634,8 @@ export default function App() {
     <nav className="photo-section-nav" role="tablist" aria-label="Разделы Oriant Photos">
       <button role="tab" aria-selected={activeTab==='library'} className={activeTab==='library'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('library')}><Images size={17}/>Медиатека<span>{stats?.totals?.total_files||0}</span></button>
       <button role="tab" aria-selected={activeTab==='folders'} className={activeTab==='folders'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>{setActiveTab('folders');setCurrentFolder(null);setSelectedIds([]);}}><Folder size={17}/>Папки<span>{folders.length}</span></button>
-      <button role="tab" aria-selected={activeTab==='files'} className={activeTab==='files'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('files')}><FileIcon size={17}/>Файлы<span>{driveFolders.length+driveItems.length}</span></button>
       <button role="tab" aria-selected={activeTab==='upload'} className={activeTab==='upload'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('upload')}><CloudUpload size={17}/>Загрузить{uploading&&<i className="photo-tab-live"/>}</button>
+      <button role="tab" aria-selected={activeTab==='files'} className={activeTab==='files'?'photo-section-tab selected':'photo-section-tab'} onClick={()=>setActiveTab('files')}><FileIcon size={17}/>Файлы<span>{driveFolders.length+driveItems.length}</span></button>
     </nav>
     {error&&<div className="photo-alert"><AlertCircle size={16}/><span>{error}</span><button onClick={()=>setError('')}><X size={15}/></button></div>}
     {notice&&<div className="photo-notice"><Check size={16}/>{notice}</div>}

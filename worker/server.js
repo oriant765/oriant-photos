@@ -44,7 +44,9 @@ async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
  try{
   await db.query("BEGIN");
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[user.id+":"+fileName.toLowerCase()]);
-  const duplicate=await db.query("SELECT id FROM public.media_items WHERE owner_id=$1 AND lower(original_name)=lower($2) AND deleted_at IS NULL AND status='ready' LIMIT 1",[user.id,fileName]);
+  const duplicate=mimeType.startsWith("image/")||mimeType.startsWith("video/")
+   ?await db.query("SELECT id FROM public.media_items WHERE owner_id=$1 AND lower(original_name)=lower($2) AND deleted_at IS NULL AND status='ready' LIMIT 1",[user.id,fileName])
+   :{rows:[]};
   if(duplicate.rows[0]){await db.query("ROLLBACK");return null;}
   const mediaId=crypto.randomUUID();
   await db.query(`INSERT INTO public.media_items
