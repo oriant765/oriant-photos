@@ -288,8 +288,9 @@ export default function App() {
       if(requestId!==loadRequestRef.current)return;
       pageOffsetsRef.current[page+1]=Number(list.nextOffset??(offset+(list.items||[]).length));
       pageOffsetsRef.current.length=page+2;
-      setHasMorePages(Boolean(list.hasMore));
-      setTotalPages(Math.max(1,Number(list.pageCount)||1));
+      const morePages=Boolean(list.hasMore);
+      setHasMorePages(morePages);
+      setTotalPages(morePages?Math.max(page+2,Number(list.pageCount)||1):page+1);
       setItems(list.items||[]);setTotalItems(Number(list.total)||0);setStats(summary);
     } catch(e){if(requestId===loadRequestRef.current)setError(e.message);}
     finally{if(requestId===loadRequestRef.current)setLoading(false);}
@@ -580,11 +581,26 @@ export default function App() {
       if(!nextItems.length)return;
       pageOffsetsRef.current[nextPage+1]=Number(list.nextOffset??(offset+nextItems.length));
       pageOffsetsRef.current.length=nextPage+2;
-      setHasMorePages(Boolean(list.hasMore));
-      setTotalPages(Math.max(1,Number(list.pageCount)||totalPages));
+      const morePages=Boolean(list.hasMore);
+      setHasMorePages(morePages);
+      setTotalPages(morePages?Math.max(nextPage+2,Number(list.pageCount)||1):nextPage+1);
       setItems(nextItems);setPage(nextPage);setSelected(delta>0?nextItems[0]:nextItems[nextItems.length-1]);
     }catch(error){setError(error.message||'Не удалось открыть следующую страницу медиатеки.');}
   }
+  useEffect(()=>{
+    if(!selected||renameOpen)return;
+    const handlePreviewKeyDown=(event)=>{
+      if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      const target=event.target;
+      if(target instanceof HTMLElement&&(target.isContentEditable||['INPUT','TEXTAREA','SELECT','BUTTON'].includes(target.tagName)))return;
+      if(event.key==='ArrowLeft'){event.preventDefault();moveSelected(-1);}
+      else if(event.key==='ArrowRight'){event.preventDefault();moveSelected(1);}
+      else if(event.key==='Escape'){event.preventDefault();setSelected(null);}
+    };
+    window.addEventListener('keydown',handlePreviewKeyDown);
+    return()=>window.removeEventListener('keydown',handlePreviewKeyDown);
+  },[selected?.id,renameOpen,page,view,type,hasMorePages,visibleItems,modalItems,selectedIndex,currentFolder?.id]);
+
   const publicSelectedIndex=publicFolder?.items?.findIndex(item=>item.id===publicSelected?.id)??-1;
   function movePublicSelected(delta){
     const list=publicFolder?.items||[];
