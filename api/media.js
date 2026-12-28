@@ -154,6 +154,66 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
+    if (["file-items","file-create-folder","file-add","file-remove","file-delete-folder"].includes(action)) {
+      await db.query(`CREATE TABLE IF NOT EXISTS public.drive_folders (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id text NOT NULL,
+        parent_id uuid REFERENCES public.drive_folders(id) ON DELETE CASCADE,
+        name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+      )`);
+      await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS drive_folders_name_uidx
+        ON public.drive_folders(owner_id,COALESCE(parent_id,'00000000-0000-0000-0000-000000000000'::uuid),lower(name))`);
+      await db.query(`CREATE TABLE IF NOT EXISTS public.drive_files (
+        media_id uuid PRIMARY KEY REFERENCES public.media_items(id) ON DELETE CASCADE,
+        owner_id text NOT NULL,
+        folder_id uuid REFERENCES public.drive_folders(id) ON DELETE SET NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`);
+      await db.query("CREATE INDEX IF NOT EXISTS drive_files_folder_idx ON public.drive_files(owner_id,folder_id,created_at DESC)");
+    }
+    if (action === "file-items") {
+      const folderId=body.folderId?String(body.folderId):null;
+      if(folderId&&!/^[0-9a-f-]{36}$/i.test(folderId))return send(res,400,{error:"Некорректная папка."});
+      let folder=null;
+      if(folderId){const found=await db.query("SELECT id,name,parent_id FROM public.drive_folders WHERE id=$1 AND owner_id=$2",[folderId,user.id]);if(!found.rows[0])return send(res,404,{error:"Папка не найдена."});folder=found.rows[0];}
+      const [folders,files]=await Promise.all([
+        db.query("SELECT f.id,f.name,f.parent_id,f.created_at FROM public.drive_folders f WHERE f.owner_id=$1 AND f.parent_id IS NOT DISTINCT FROM $2::uuid ORDER BY lower(f.name)",[user.id,folderId]),
+        db.query(`SELECT m.id,m.original_name,m.mime_type,m.media_type,m.file_size_bytes,m.created_at
+          FROM public.drive_files d JOIN public.media_items m ON m.id=d.media_id
+          WHERE d.owner_id=$1 AND d.folder_id IS NOT DISTINCT FROM $2::uuid AND m.owner_id=$1 AND m.status='ready' AND m.deleted_at IS NULL
+          ORDER BY lower(m.original_name),m.created_at DESC`,[user.id,folderId])
+      ]);
+      return send(res,200,{folder,folders:folders.rows,items:files.rows,total:files.rowCount});
+    }
+    if (action === "file-create-folder") {
+      const name=String(body.name||"").trim().normalize("NFC"),parentId=body.parentId?String(body.parentId):null;
+      if(!name||name.length>80||/[\\/\\x00-\\x1f]/.test(name)||name==="."||name==="..")return send(res,400,{error:"Укажи корректное название папки (до 80 символов)."});
+      if(parentId&&!/^[0-9a-f-]{36}$/i.test(parentId))return send(res,400,{error:"Некорректная родительская папка."});
+      if(parentId){const parent=await db.query("SELECT id FROM public.drive_folders WHERE id=$1 AND owner_id=$2",[parentId,user.id]);if(!parent.rows[0])return send(res,404,{error:"Родительская папка не найдена."});}
+      try{const created=await db.query("INSERT INTO public.drive_folders(owner_id,parent_id,name) VALUES($1,$2,$3) RETURNING id,name,parent_id,created_at",[user.id,parentId,name]);return send(res,200,{folder:created.rows[0]});}
+      catch(error){if(error.code==="23505")return send(res,409,{error:"Папка с таким названием уже есть в этом месте."});throw error;}
+    }
+    if (action === "file-add") {
+      const mediaId=String(body.mediaId||""),folderId=body.folderId?String(body.folderId):null;
+      if(!/^[0-9a-f-]{36}$/i.test(mediaId)||(folderId&&!/^[0-9a-f-]{36}$/i.test(folderId)))return send(res,400,{error:"Некорректный файл или папка."});
+      if(folderId){const folder=await db.query("SELECT id FROM public.drive_folders WHERE id=$1 AND owner_id=$2",[folderId,user.id]);if(!folder.rows[0])return send(res,404,{error:"Папка не найдена."});}
+      const media=await db.query("SELECT id FROM public.media_items WHERE id=$1 AND owner_id=$2 AND status='ready' AND deleted_at IS NULL",[mediaId,user.id]);
+      if(!media.rows[0])return send(res,404,{error:"Загруженный файл не найден."});
+      await db.query("INSERT INTO public.drive_files(media_id,owner_id,folder_id) VALUES($1,$2,$3) ON CONFLICT(media_id) DO UPDATE SET folder_id=EXCLUDED.folder_id",[mediaId,user.id,folderId]);
+      return send(res,200,{ok:true});
+    }
+    if (action === "file-remove") {
+      const mediaId=String(body.mediaId||"");
+      const result=await db.query("DELETE FROM public.drive_files WHERE media_id=$1 AND owner_id=$2 RETURNING media_id",[mediaId,user.id]);
+      if(!result.rowCount)return send(res,404,{error:"Файл не найден в этом разделе."});
+      return send(res,200,{ok:true});
+    }
+    if (action === "file-delete-folder") {
+      const folderId=String(body.folderId||"");
+      if(!/^[0-9a-f-]{36}$/i.test(folderId))return send(res,400,{error:"Некорректная папка."});
+      const result=await db.query("DELETE FROM public.drive_folders WHERE id=$1 AND owner_id=$2 RETURNING id",[folderId,user.id]);
+      if(!result.rowCount)return send(res,404,{error:"Папка не найдена."});
+      return send(res,200,{ok:true});
+    }
     if (action === "folders") {
       const result = await db.query(
         `SELECT f.id,f.name,f.share_token,f.created_at,COUNT(fi.media_id)::int AS file_count

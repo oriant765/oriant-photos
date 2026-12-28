@@ -50,7 +50,7 @@ async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
   await db.query(`INSERT INTO public.media_items
    (id,owner_id,original_name,mime_type,media_type,file_size_bytes,storage_node_id,object_key,capture_at,width,height,duration_seconds,camera_make,camera_model,status)
    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
-   [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/")?"image":"video",size,node.id,key,meta.captureAt||null,meta.width||null,meta.height||null,meta.duration||null,meta.cameraMake||null,meta.cameraModel||null]);
+   [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/")?"image":mimeType.startsWith("video/")?"video":"other",size,node.id,key,meta.captureAt||null,meta.width||null,meta.height||null,meta.duration||null,meta.cameraMake||null,meta.cameraModel||null]);
   await db.query("COMMIT");
   return mediaId;
  }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}
@@ -139,7 +139,7 @@ async function initMediaUpload(req,res,user){
  await ensureMediaUploadTables();
  const body=await readJsonBody(req),fileName=safeName(body.fileName),size=Number(body.size),mimeType=String(body.mimeType||"application/octet-stream");
  if(!Number.isSafeInteger(size)||size<1||size>5*1024**3)return json(res,413,{error:"Файл должен быть размером не более 5 ГБ."});
- if(!mimeType.startsWith("image/")&&!mimeType.startsWith("video/"))return json(res,400,{error:"Поддерживаются только фото и видео."});
+
  const node=await chooseNode(),{client,bucket}=clientFor(node),uploadId=crypto.randomUUID();
  const mediaId=crypto.randomUUID(),key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
  const captureAt=body.captureAt?new Date(body.captureAt):null;
