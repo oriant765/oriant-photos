@@ -546,7 +546,7 @@ export default async function handler(req, res) {
         [user.id]
       );
       const totals = await db.query(
-        `SELECT COUNT(*) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS total_files,
+        `SELECT COUNT(*) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready' AND d.media_id IS NULL)::int AS total_files,
          COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0)::bigint AS original_bytes,
          COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0)::bigint AS preview_bytes,
          (COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS total_bytes,
