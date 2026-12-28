@@ -534,8 +534,10 @@ export default async function handler(req, res) {
     }
 
     if (action === "stats") {
+      await db.query(`CREATE TABLE IF NOT EXISTS public.drive_files (media_id uuid PRIMARY KEY REFERENCES public.media_items(id) ON DELETE CASCADE,owner_id text NOT NULL,folder_id uuid,created_at timestamptz NOT NULL DEFAULT now())`);
       const result = await db.query(
-        `SELECT n.name,(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0))::bigint AS used_bytes,
+        `SELECT n.name,
+         (COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS used_bytes,
          (100::bigint * 1024 * 1024 * 1024) AS capacity_bytes,
          GREATEST(0::bigint,(100::bigint * 1024 * 1024 * 1024)-(COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)))::bigint AS remaining_bytes,
          COUNT(m.id) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS file_count
@@ -544,7 +546,13 @@ export default async function handler(req, res) {
         [user.id]
       );
       const totals = await db.query(
-        "SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='ready')::int AS total_files,COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL AND status='ready'),0)::bigint AS original_bytes,COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL AND status='ready'),0)::bigint AS preview_bytes,(COALESCE(SUM(file_size_bytes) FILTER (WHERE deleted_at IS NULL),0)+COALESCE(SUM(preview_size_bytes) FILTER (WHERE deleted_at IS NULL),0))::bigint AS total_bytes FROM public.media_items WHERE owner_id=$1",
+        `SELECT COUNT(*) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready')::int AS total_files,
+         COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0)::bigint AS original_bytes,
+         COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND m.status='ready'),0)::bigint AS preview_bytes,
+         (COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL),0))::bigint AS total_bytes,
+         (COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND d.media_id IS NOT NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND d.media_id IS NOT NULL),0))::bigint AS drive_bytes,
+         (COALESCE(SUM(m.file_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND d.media_id IS NULL),0)+COALESCE(SUM(m.preview_size_bytes) FILTER (WHERE m.deleted_at IS NULL AND d.media_id IS NULL),0))::bigint AS library_bytes
+         FROM public.media_items m LEFT JOIN public.drive_files d ON d.media_id=m.id AND d.owner_id=$1 WHERE m.owner_id=$1`,
         [user.id]
       );
       return send(res,200,{storages:result.rows,totals:totals.rows[0]});
