@@ -344,25 +344,44 @@ export default async function handler(req, res) {
         const uploadUrl = await getSignedUrl(client, command, { expiresIn: 600 });
         return send(res, 200, { uploadUrl, key, mediaId: media.rows[0].id, purpose });
       }
-      const nodes = await db.query(
-        `SELECT n.id,n.name,n.namespace,n.bucket_name,(COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::bigint AS used_bytes
-         FROM public.storage_nodes n
-         LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.deleted_at IS NULL
-         WHERE n.enabled=true GROUP BY n.id ORDER BY used_bytes ASC,n.priority ASC LIMIT 1`
-      );
-      const node = nodes.rows[0];
-      if (!node) return send(res, 503, { error: "Нет доступных хранилищ." });
-      const { client, bucket } = storageConfig(node);
       const mediaId = crypto.randomUUID();
       const captureAt = body.captureAt ? new Date(body.captureAt) : null;
       const validCapture = captureAt && !Number.isNaN(captureAt.getTime()) ? captureAt.toISOString() : null;
       const key = user.id + "/" + new Date().getUTCFullYear() + "/" + mediaId + "-" + fileName;
-      await db.query(
-        `INSERT INTO public.media_items
-         (id,owner_id,original_name,mime_type,media_type,file_size_bytes,storage_node_id,object_key,capture_at,width,height,duration_seconds,camera_make,camera_model,status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
-        [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : "other",size,node.id,key,validCapture,body.width || null,body.height || null,body.duration || null,body.cameraMake || null,body.cameraModel || null]
-      );
+      const allocator = await db.connect();
+      let node;
+      try {
+        await allocator.query("BEGIN");
+        await allocator.query("SELECT pg_advisory_xact_lock(741963852)");
+        const nodes = await allocator.query(
+          `SELECT n.id,n.name,n.namespace,n.bucket_name,
+             (COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::bigint AS used_bytes,
+             ((COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::numeric /
+               (100::numeric * 1024 * 1024 * 1024)) AS fill_ratio
+           FROM public.storage_nodes n
+           LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.deleted_at IS NULL
+           WHERE n.enabled=true GROUP BY n.id
+           ORDER BY fill_ratio ASC,n.priority ASC LIMIT 1`
+        );
+        node = nodes.rows[0];
+        if (!node) {
+          await allocator.query("ROLLBACK");
+          return send(res, 503, { error: "Нет доступных хранилищ." });
+        }
+        await allocator.query(
+          `INSERT INTO public.media_items
+           (id,owner_id,original_name,mime_type,media_type,file_size_bytes,storage_node_id,object_key,capture_at,width,height,duration_seconds,camera_make,camera_model,status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
+          [mediaId,user.id,fileName,mimeType,mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : "other",size,node.id,key,validCapture,body.width || null,body.height || null,body.duration || null,body.cameraMake || null,body.cameraModel || null]
+        );
+        await allocator.query("COMMIT");
+      } catch (error) {
+        await allocator.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        allocator.release();
+      }
+      const { client, bucket } = storageConfig(node);
       const uploadUrl = await getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: mimeType }), { expiresIn: 900 });
       return send(res, 200, { uploadUrl, mediaId, key, storage: node.name });
     }
