@@ -323,3 +323,13 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .drive-storage-footer span{display:flex;align-items:center;gap:6px}
 .drive-storage-footer b{color:var(--ink);font-weight:750}
 @media(max-width:620px){.drive-storage-footer{flex-direction:column;align-items:flex-start}.photo-storage-main strong small{font-size:10px}}
+
+/* File and folder action controls */
+.drive-folder-card{padding:0;overflow:hidden}
+.drive-folder-open{min-width:0;flex:1;min-height:68px;display:flex;align-items:center;gap:12px;padding:12px 14px;border:0;background:transparent;color:var(--teal-dark);text-align:left;cursor:pointer}
+.drive-row-more{width:34px;height:34px;flex:none;margin-right:9px;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--muted);cursor:pointer}
+.drive-row-more:hover{border-color:var(--teal);color:var(--teal-dark)}
+.drive-row-more.danger{color:var(--danger)}
+.drive-file-row .drive-row-more{margin:0}
+.drive-file-row{flex-wrap:nowrap}
+@media(max-width:620px){.drive-folder-open{padding:10px;gap:8px;min-height:62px}.drive-row-more{width:32px;height:32px;margin-right:6px}.drive-file-row{gap:6px}.drive-file-row .drive-row-more{width:31px;height:31px}}
