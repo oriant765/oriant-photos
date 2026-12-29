@@ -199,12 +199,14 @@ export default async function handler(req, res) {
       if(!/^[0-9a-f-]{36}$/i.test(mediaId))return send(res,400,{error:"Некорректный файл."});
       const file=await db.query("SELECT media_id FROM public.drive_files WHERE media_id=$1 AND owner_id=$2",[mediaId,user.id]);
       if(!file.rows[0])return send(res,404,{error:"Файл не найден в разделе «Файлы»."});
+      await db.query("ALTER TABLE public.drive_files ADD COLUMN IF NOT EXISTS share_token text");
       const token=crypto.randomBytes(24).toString("hex");
       const result=await db.query("UPDATE public.drive_files SET share_token=COALESCE(share_token,$1) WHERE media_id=$2 AND owner_id=$3 RETURNING share_token",[token,mediaId,user.id]);
-      return send(res,200,{share_url:"https://oriant-photos.vercel.app/?shareFile="+result.rows[0].share_token});
+      return send(res,200,{share_url:"https://oriant-photos.vercel.app/api/public-download?token="+result.rows[0].share_token+"&id="+mediaId});
     }
     if (action === "file-unshare") {
       const mediaId=String(body.mediaId||"");
+      await db.query("ALTER TABLE public.drive_files ADD COLUMN IF NOT EXISTS share_token text");
       const result=await db.query("UPDATE public.drive_files SET share_token=NULL WHERE media_id=$1 AND owner_id=$2 RETURNING media_id",[mediaId,user.id]);
       if(!result.rowCount)return send(res,404,{error:"Файл не найден."});
       return send(res,200,{ok:true});
