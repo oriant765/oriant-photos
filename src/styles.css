@@ -333,3 +333,44 @@ footer{border-top:1px solid var(--line);margin-top:25px;padding-top:15px;font-si
 .drive-file-row .drive-row-more{margin:0}
 .drive-file-row{flex-wrap:nowrap}
 @media(max-width:620px){.drive-folder-open{padding:10px;gap:8px;min-height:62px}.drive-row-more{width:32px;height:32px;margin-right:6px}.drive-file-row{gap:6px}.drive-file-row .drive-row-more{width:31px;height:31px}}
+
+
+/* Drive files: clearer folder cards, resilient names and compact storage summary */
+.drive-panel{width:100%;min-width:0;box-sizing:border-box}
+.drive-folder-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px;margin-top:24px}
+.drive-folder-card{min-height:86px;display:flex;align-items:stretch;border-radius:15px;background:var(--surface);transition:border-color .18s ease,background .18s ease,transform .18s ease;box-shadow:var(--shadow)}
+.drive-folder-card:hover{border-color:color-mix(in srgb,var(--teal) 48%,var(--line));transform:translateY(-1px)}
+.drive-folder-open{min-height:86px;align-items:center;gap:13px;padding:14px 15px}
+.drive-folder-open>svg:first-child{width:22px;height:22px;flex:none;padding:9px;box-sizing:content-box;border-radius:11px;background:var(--surface-2);color:var(--teal-dark)}
+.drive-folder-open>span{display:flex;flex:1;min-width:0;flex-direction:column;align-items:flex-start;gap:5px}
+.drive-folder-open b{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35;font-size:13px}
+.drive-folder-open small{display:block;color:var(--muted);font-size:10px;line-height:1.35}
+.drive-folder-open>svg:last-child{flex:none;color:var(--muted)}
+.drive-folder-card>.drive-row-more{align-self:center;margin:0 12px 0 0;width:36px;height:36px;border-radius:10px}
+.drive-file-list{gap:9px;margin-top:22px}
+.drive-file-row{min-height:66px;padding:12px 14px;border-radius:12px;gap:11px;transition:border-color .18s ease,background .18s ease}
+.drive-file-row:hover{border-color:color-mix(in srgb,var(--teal) 38%,var(--line))}
+.drive-file-icon{width:42px;height:42px;border-radius:11px;flex:none}
+.drive-file-details{gap:5px}
+.drive-file-details b{font-size:12px;line-height:1.4}
+.drive-file-details small{font-size:10px;line-height:1.35}
+.drive-file-download,.drive-file-row .drive-row-more{width:36px;height:36px;border-radius:10px;flex:none}
+.drive-storage-footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:12px;margin-top:22px;padding:15px 16px;border-radius:13px;font-size:11px;line-height:1.5}
+.drive-storage-footer>span{min-width:0;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.drive-storage-footer>span:first-child{color:var(--muted)}
+.drive-storage-footer>span:first-child svg{flex:none}
+.drive-storage-footer b{font-size:12px;font-variant-numeric:tabular-nums}
+@media(max-width:620px){
+ .drive-folder-grid{grid-template-columns:1fr;gap:9px;margin-top:18px}
+ .drive-folder-card,.drive-folder-open{min-height:76px}
+ .drive-folder-open{padding:11px 12px;gap:11px}
+ .drive-folder-open b{font-size:12px}
+ .drive-file-list{margin-top:16px}
+ .drive-file-row{min-height:60px;padding:9px;gap:8px}
+ .drive-file-icon{width:36px;height:36px}
+ .drive-file-details b{font-size:11px}
+ .drive-file-details small{font-size:9px}
+ .drive-file-download,.drive-file-row .drive-row-more{width:32px;height:32px}
+ .drive-storage-footer{grid-template-columns:1fr;gap:9px;padding:13px;font-size:10px}
+ .drive-storage-footer b{font-size:11px}
+}
