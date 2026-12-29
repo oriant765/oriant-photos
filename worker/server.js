@@ -39,22 +39,32 @@ async function enqueueMetadataJob(ownerId,mediaId,node,key,fallbackAt){
  await pool.query("INSERT INTO public.metadata_jobs(id,owner_id,media_id,storage_node_id,object_key,fallback_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
  [crypto.randomUUID(),ownerId,mediaId,node.id,key,fallbackAt||null]);
 }
-async function reserveMedia(user,fileName,mimeType,size,node,key,meta={}){
+async function reserveMedia(user,fileName,mimeType,size,meta={}){
  const db=await pool.connect();
  try{
   await db.query("BEGIN");
-  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[user.id+":"+fileName.toLowerCase()]);
+  // Keep the lock only while selecting a bucket and inserting its reservation.
+  await db.query("SELECT pg_advisory_xact_lock(741963852)");
   const duplicate=mimeType.startsWith("image/")||mimeType.startsWith("video/")
    ?await db.query("SELECT id FROM public.media_items WHERE owner_id=$1 AND lower(original_name)=lower($2) AND deleted_at IS NULL AND status='ready' LIMIT 1",[user.id,fileName])
    :{rows:[]};
   if(duplicate.rows[0]){await db.query("ROLLBACK");return null;}
+  const selected=await db.query(`SELECT n.id,n.name,n.namespace,n.bucket_name,
+    ((COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::numeric /
+      (100::numeric * 1024 * 1024 * 1024)) AS fill_ratio
+    FROM public.storage_nodes n
+    LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.deleted_at IS NULL
+    WHERE n.enabled=true GROUP BY n.id ORDER BY fill_ratio ASC,n.priority ASC LIMIT 1`);
+  const node=selected.rows[0];
+  if(!node)throw new Error("No enabled storage buckets");
   const mediaId=crypto.randomUUID();
+  const key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
   await db.query(`INSERT INTO public.media_items
    (id,owner_id,original_name,mime_type,media_type,file_size_bytes,storage_node_id,object_key,capture_at,width,height,duration_seconds,camera_make,camera_model,status)
    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'uploading')`,
    [mediaId,user.id,fileName,mimeType,meta.mediaType||(mimeType.startsWith("image/")?"image":mimeType.startsWith("video/")?"video":"other"),size,node.id,key,meta.captureAt||null,meta.width||null,meta.height||null,meta.duration||null,meta.cameraMake||null,meta.cameraModel||null]);
   await db.query("COMMIT");
-  return mediaId;
+  return {mediaId,node,key};
  }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}
  finally{db.release();}
 }
@@ -450,10 +460,12 @@ function auth(req){
 }
 async function chooseNode(){
   const r=await pool.query(`SELECT n.id,n.name,n.namespace,n.bucket_name,
-    COALESCE(SUM(m.file_size_bytes),0)::bigint AS used_bytes
+    (COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::bigint AS used_bytes,
+    ((COALESCE(SUM(m.file_size_bytes),0)+COALESCE(SUM(m.preview_size_bytes),0))::numeric /
+      (100::numeric * 1024 * 1024 * 1024)) AS fill_ratio
     FROM public.storage_nodes n
     LEFT JOIN public.media_items m ON m.storage_node_id=n.id AND m.deleted_at IS NULL
-    WHERE n.enabled=true GROUP BY n.id ORDER BY used_bytes ASC,n.priority ASC LIMIT 1`);
+    WHERE n.enabled=true GROUP BY n.id ORDER BY fill_ratio ASC,n.priority ASC LIMIT 1`);
   if(!r.rows[0])throw new Error("No enabled storage buckets");
   return r.rows[0];
 }
