@@ -76,12 +76,12 @@ async function processArchive(stream,user){
   expanded+=size;
   let mediaId=null,node=null,key=null;
   try{
-   node=await chooseNode();const {client,bucket}=clientFor(node);
-   const id=crypto.randomUUID();key=user.id+"/"+new Date().getUTCFullYear()+"/"+id+"-"+fileName;
    const modified=entry.vars?.lastModifiedDate;
    const captureAt=modified instanceof Date&&!Number.isNaN(modified.getTime())?modified.toISOString():null;
-   mediaId=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt});
-   if(!mediaId){entry.autodrain();stats.skipped++;continue;}
+   const reservation=await reserveMedia(user,fileName,mimeType,size,{captureAt});
+   if(!reservation){entry.autodrain();stats.skipped++;continue;}
+   ({mediaId,node,key}=reservation);
+   const {client,bucket}=clientFor(node);
    const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:entry,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
    await up.done();
    if(mimeType.startsWith("image/"))await enqueueMetadataJob(user.id,mediaId,node,key,captureAt);
@@ -154,12 +154,13 @@ async function initMediaUpload(req,res,user){
  const body=await readJsonBody(req),fileName=safeName(body.fileName),size=Number(body.size),mimeType=String(body.mimeType||"application/octet-stream");
  if(!Number.isSafeInteger(size)||size<1)return json(res,400,{error:"Некорректный размер файла."});
 
- const node=await chooseNode(),{client,bucket}=clientFor(node),uploadId=crypto.randomUUID();
- const mediaId=crypto.randomUUID(),key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
+ const uploadId=crypto.randomUUID();
  const captureAt=body.captureAt?new Date(body.captureAt):null;
  const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
- const reserved=await reserveMedia(user,fileName,mimeType,size,node,key,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel,mediaType:body.purpose==="drive"?"other":undefined});
- if(!reserved)return json(res,409,{code:"DUPLICATE_FILE",duplicate:true,error:"Файл с таким названием уже есть в архиве: "+fileName});
+ const reservation=await reserveMedia(user,fileName,mimeType,size,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel,mediaType:body.purpose==="drive"?"other":undefined});
+ if(!reservation)return json(res,409,{code:"DUPLICATE_FILE",duplicate:true,error:"Файл с таким названием уже есть в архиве: "+fileName});
+ const {mediaId:reserved,node,key}=reservation;
+ const {client,bucket}=clientFor(node);
  let created;
  try{
   created=await client.send(new CreateMultipartUploadCommand({Bucket:bucket,Key:key,ContentType:mimeType}));
@@ -495,14 +496,12 @@ async function handleUpload(req,res,user,purpose){
       }
       if(!mimeType.startsWith("image/")&&!mimeType.startsWith("video/"))throw new Error("Unsupported media type");
       if(!sizeHeader||sizeHeader>5*1024**3)throw new Error("File size must be between 1 byte and 5 GB");
-      const node=await chooseNode();const {client,bucket}=clientFor(node);
-      let mediaId=crypto.randomUUID();
       const captureAt=fields.capture_at?new Date(fields.capture_at):null;
       const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
-      const key=user.id+"/"+new Date().getUTCFullYear()+"/"+mediaId+"-"+fileName;
-      const reserved=await reserveMedia(user,fileName,mimeType,sizeHeader,node,key,{captureAt:validCapture,width:fields.width,height:fields.height,duration:fields.duration,cameraMake:fields.camera_make,cameraModel:fields.camera_model});
-      if(!reserved){stream.resume();throw Object.assign(new Error("Файл с таким названием уже есть в архиве: "+fileName),{status:409});}
-      mediaId=reserved;
+      const reservation=await reserveMedia(user,fileName,mimeType,sizeHeader,{captureAt:validCapture,width:fields.width,height:fields.height,duration:fields.duration,cameraMake:fields.camera_make,cameraModel:fields.camera_model});
+      if(!reservation){stream.resume();throw Object.assign(new Error("Файл с таким названием уже есть в архиве: "+fileName),{status:409});}
+      const {mediaId,node,key}=reservation;
+      const {client,bucket}=clientFor(node);
       try{
         const up=new Upload({client,params:{Bucket:bucket,Key:key,Body:stream,ContentType:mimeType},queueSize:3,partSize:16*1024*1024,leavePartsOnError:false});
         await up.done();
