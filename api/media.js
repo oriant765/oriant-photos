@@ -155,7 +155,7 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
-    if (["file-items","file-create-folder","file-add","file-remove","file-delete-folder"].includes(action)) {
+    if (["file-items","file-create-folder","file-add","file-remove","file-delete-folder","file-share","file-unshare"].includes(action)) {
       await db.query(`CREATE TABLE IF NOT EXISTS public.drive_folders (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id text NOT NULL,
         parent_id uuid REFERENCES public.drive_folders(id) ON DELETE CASCADE,
@@ -167,6 +167,7 @@ export default async function handler(req, res) {
         media_id uuid PRIMARY KEY REFERENCES public.media_items(id) ON DELETE CASCADE,
         owner_id text NOT NULL,
         folder_id uuid REFERENCES public.drive_folders(id) ON DELETE SET NULL,
+        share_token text UNIQUE,
         created_at timestamptz NOT NULL DEFAULT now()
       )`);
       await db.query("CREATE INDEX IF NOT EXISTS drive_files_folder_idx ON public.drive_files(owner_id,folder_id,created_at DESC)");
@@ -193,6 +194,22 @@ export default async function handler(req, res) {
       try{const created=await db.query("INSERT INTO public.drive_folders(owner_id,parent_id,name) VALUES($1,$2,$3) RETURNING id,name,parent_id,created_at",[user.id,parentId,name]);return send(res,200,{folder:created.rows[0]});}
       catch(error){if(error.code==="23505")return send(res,409,{error:"Папка с таким названием уже есть в этом месте."});throw error;}
     }
+    if (action === "file-share") {
+      const mediaId=String(body.mediaId||"");
+      if(!/^[0-9a-f-]{36}$/i.test(mediaId))return send(res,400,{error:"Некорректный файл."});
+      const file=await db.query("SELECT media_id FROM public.drive_files WHERE media_id=$1 AND owner_id=$2",[mediaId,user.id]);
+      if(!file.rows[0])return send(res,404,{error:"Файл не найден в разделе «Файлы»."});
+      const token=crypto.randomBytes(24).toString("hex");
+      const result=await db.query("UPDATE public.drive_files SET share_token=COALESCE(share_token,$1) WHERE media_id=$2 AND owner_id=$3 RETURNING share_token",[token,mediaId,user.id]);
+      return send(res,200,{share_url:"https://oriant-photos.vercel.app/?shareFile="+result.rows[0].share_token});
+    }
+    if (action === "file-unshare") {
+      const mediaId=String(body.mediaId||"");
+      const result=await db.query("UPDATE public.drive_files SET share_token=NULL WHERE media_id=$1 AND owner_id=$2 RETURNING media_id",[mediaId,user.id]);
+      if(!result.rowCount)return send(res,404,{error:"Файл не найден."});
+      return send(res,200,{ok:true});
+    }
+
     if (action === "file-add") {
       const mediaId=String(body.mediaId||""),folderId=body.folderId?String(body.folderId):null;
       if(!/^[0-9a-f-]{36}$/i.test(mediaId)||(folderId&&!/^[0-9a-f-]{36}$/i.test(folderId)))return send(res,400,{error:"Некорректный файл или папка."});
