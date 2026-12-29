@@ -52,7 +52,21 @@ export default async function handler(req,res){
        LIMIT 1`,
       [token,mediaId]
     );
-    const row=result.rows[0];
+    let row=result.rows[0];
+    if(!row){
+      const shared=await pool.query(
+        `SELECT m.original_name,m.mime_type,m.file_size_bytes,m.object_key,m.storage_node_id,
+                n.name AS node_name,n.namespace,n.bucket_name
+         FROM public.drive_files df
+         JOIN public.media_items m ON m.id=df.media_id
+         JOIN public.storage_nodes n ON n.id=m.storage_node_id AND n.enabled=true
+         WHERE df.share_token=$1 AND m.id=$2 AND df.owner_id=m.owner_id
+           AND m.deleted_at IS NULL AND m.status='ready'
+         LIMIT 1`,
+        [token,mediaId]
+      );
+      row=shared.rows[0];
+    }
     if(!row)return res.status(404).end("Файл не найден.");
     const {client,bucket}=storageConfig({name:row.node_name,namespace:row.namespace,bucket_name:row.bucket_name});
     const object=await client.send(new GetObjectCommand({Bucket:bucket,Key:row.object_key}));
