@@ -208,6 +208,18 @@ export default async function handler(req, res) {
       if(!result.rowCount)return send(res,404,{error:"Файл не найден в этом разделе."});
       return send(res,200,{ok:true});
     }
+    if (action === "file-to-library") {
+      const mediaId=String(body.mediaId||"");
+      if(!/^[0-9a-f-]{36}$/i.test(mediaId))return send(res,400,{error:"Некорректный файл."});
+      const media=await db.query("SELECT id,mime_type FROM public.media_items WHERE id=$1 AND owner_id=$2 AND status='ready' AND deleted_at IS NULL",[mediaId,user.id]);
+      if(!media.rows[0])return send(res,404,{error:"Файл не найден."});
+      const mime=String(media.rows[0].mime_type||"").toLowerCase();
+      const mediaType=mime.startsWith("image/")?"image":mime.startsWith("video/")?"video":null;
+      if(!mediaType)return send(res,400,{error:"В медиатеку можно переместить только фото и видео."});
+      await db.query("DELETE FROM public.drive_files WHERE media_id=$1 AND owner_id=$2",[mediaId,user.id]);
+      await db.query("UPDATE public.media_items SET media_type=$1,updated_at=now() WHERE id=$2 AND owner_id=$3",[mediaType,mediaId,user.id]);
+      return send(res,200,{ok:true,mediaType});
+    }
     if (action === "file-delete-folder") {
       const folderId=String(body.folderId||"");
       if(!/^[0-9a-f-]{36}$/i.test(folderId))return send(res,400,{error:"Некорректная папка."});
