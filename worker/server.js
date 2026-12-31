@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import Busboy from "busboy";
 import pg from "pg";
 const { Pool } = pg;
-import { S3Client, DeleteObjectCommand, GetObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
+import { S3Client, DeleteObjectCommand, GetObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import unzipper from "unzipper";
 
@@ -215,11 +215,100 @@ async function enqueueVideoThumbnailJob(ownerId,mediaId,node,key,width,height,du
  await pool.query("INSERT INTO public.video_thumbnail_jobs(id,owner_id,media_id,storage_node_id,object_key,duration_seconds) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(media_id) DO NOTHING",
  [crypto.randomUUID(),ownerId,mediaId,node.id,key,Number(duration)||null]);
 }
+async function ensureMediaCompletionJobsTable(){
+ await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_completion_jobs (
+  id uuid PRIMARY KEY, upload_session_id uuid NOT NULL UNIQUE, owner_id uuid NOT NULL,
+  media_id uuid NOT NULL, status text NOT NULL DEFAULT 'queued', error text,
+  attempts integer NOT NULL DEFAULT 0, locked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  completed_at timestamptz
+ )`);
+ await pool.query("CREATE INDEX IF NOT EXISTS media_upload_completion_queue_idx ON public.media_upload_completion_jobs(status,created_at)");
+}
+async function enqueueMediaCompletionJob(session,user){
+ await ensureMediaCompletionJobsTable();
+ const id=crypto.randomUUID();
+ const r=await pool.query(`INSERT INTO public.media_upload_completion_jobs(id,upload_session_id,owner_id,media_id,status)
+  VALUES($1,$2,$3,$4,'queued') ON CONFLICT(upload_session_id) DO UPDATE SET updated_at=now()
+  RETURNING id,status`,[id,session.id,user.id,session.media_id]);
+ return r.rows[0];
+}
+async function getMediaUploadStatus(req,res,user,url){
+ const id=String(url.searchParams.get("id")||"");
+ if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid job id"});
+ await ensureMediaCompletionJobsTable();
+ const r=await pool.query("SELECT id,status,error,media_id,completed_at FROM public.media_upload_completion_jobs WHERE id=$1 AND owner_id=$2",[id,user.id]);
+ if(!r.rows[0])return json(res,404,{error:"Upload completion job not found"});
+ return json(res,200,r.rows[0]);
+}
+async function claimMediaCompletionJob(){
+ const db=await pool.connect();
+ try{
+  await db.query("BEGIN");
+  const picked=await db.query(`SELECT id FROM public.media_upload_completion_jobs
+   WHERE status='queued' OR (status='processing' AND locked_at < now()-interval '20 minutes')
+   ORDER BY created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`);
+  if(!picked.rows[0]){await db.query("COMMIT");return null;}
+  const updated=await db.query(`UPDATE public.media_upload_completion_jobs
+   SET status='processing',locked_at=now(),attempts=attempts+1,updated_at=now(),error=NULL
+   WHERE id=$1 RETURNING *`,[picked.rows[0].id]);
+  await db.query("COMMIT");return updated.rows[0];
+ }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}
+ finally{db.release();}
+}
+async function processMediaCompletionJob(job){
+ const found=await pool.query("SELECT * FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[job.upload_session_id,job.owner_id]);
+ const session=found.rows[0];
+ if(!session)throw new Error("Upload session expired before finalization");
+ const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[session.storage_node_id]);
+ const node=nodeResult.rows[0];if(!node)throw new Error("Storage bucket is unavailable");
+ const {client,bucket}=clientFor(node);
+ try{
+  await client.send(new CompleteMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id,MultipartUpload:{Parts:(await pool.query("SELECT part_number,etag FROM public.media_upload_parts WHERE upload_session_id=$1 ORDER BY part_number",[session.id])).rows.map(p=>({PartNumber:Number(p.part_number),ETag:p.etag}))}}));
+ }catch(error){
+  // A timeout can happen after the object store has already completed the multipart upload.
+  const head=await client.send(new HeadObjectCommand({Bucket:bucket,Key:session.object_key})).catch(()=>null);
+  if(Number(head?.ContentLength)!==Number(session.file_size_bytes))throw error;
+ }
+ const mediaRow=await pool.query("SELECT media_type FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,job.owner_id]);
+ const mediaType=mediaRow.rows[0]?.media_type;
+ if(mediaType==="image"&&session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i))
+  await enqueueMetadataJob(job.owner_id,session.media_id,node,session.object_key,null);
+ let thumbnailQueued=false;
+ const videoMeta=await pool.query("SELECT duration_seconds FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,job.owner_id]);
+ if(mediaType==="video"&&/\.(mp4|m4v|mov|mkv|avi|webm|3gp|mts|m2ts|3g2)$/i.test(session.original_name)){
+  await enqueueVideoThumbnailJob(job.owner_id,session.media_id,node,session.object_key,null,null,videoMeta.rows[0]?.duration_seconds);
+  thumbnailQueued=true;
+ }
+ await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[session.media_id,job.owner_id]);
+ await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[session.id]);
+ await pool.query("UPDATE public.media_upload_completion_jobs SET status='completed',error=NULL,locked_at=NULL,completed_at=now(),updated_at=now() WHERE id=$1",[job.id]);
+ console.log("Media upload finalized",job.id,session.original_name,"thumbnailQueued:",thumbnailQueued);
+}
+let mediaCompletionBusy=false;
+async function runMediaCompletionQueue(){
+ if(mediaCompletionBusy)return;
+ mediaCompletionBusy=true;
+ try{
+  const job=await claimMediaCompletionJob();
+  if(!job)return;
+  try{await processMediaCompletionJob(job);}
+  catch(error){
+   console.error("Media upload finalization failed",job.id,error?.stack||error);
+   await pool.query("UPDATE public.media_upload_completion_jobs SET status='failed',error=$1,locked_at=NULL,updated_at=now() WHERE id=$2",[String(error?.message||"Upload finalization failed").slice(0,1000),job.id]).catch(()=>{});
+  }
+ }catch(error){console.error("Media completion queue error",error?.message||error);}
+ finally{mediaCompletionBusy=false;}
+}
 async function completeMediaUpload(req,res,user){
  const body=await readJsonBody(req),id=String(body.uploadId||"");
  if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid upload id"});
  const found=await pool.query("SELECT * FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[id,user.id]),session=found.rows[0];
- if(!session)return json(res,404,{error:"Upload session not found"});
+ if(!session){
+  const existing=await pool.query("SELECT id,status FROM public.media_upload_completion_jobs WHERE upload_session_id=$1 AND owner_id=$2",[id,user.id]);
+  if(existing.rows[0])return json(res,202,{jobId:existing.rows[0].id,status:existing.rows[0].status});
+  return json(res,404,{error:"Upload session not found"});
+ }
  const partsResult=await pool.query("SELECT part_number,etag,size_bytes FROM public.media_upload_parts WHERE upload_session_id=$1 ORDER BY part_number",[id]),parts=partsResult.rows;
  const total=parts.reduce((sum,p)=>sum+Number(p.size_bytes),0);
  if(!parts.length||total!==Number(session.file_size_bytes))return json(res,400,{error:"Файл передан не полностью. Повтори отправку недостающих частей."});
@@ -227,25 +316,9 @@ async function completeMediaUpload(req,res,user){
   if(Number(parts[i].part_number)!==i+1)return json(res,400,{error:"В загрузке отсутствует часть "+(i+1)});
   if(i<parts.length-1&&Number(parts[i].size_bytes)<5*1024*1024)return json(res,400,{error:"Размер части файла слишком мал"});
  }
- const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1 AND enabled=true",[session.storage_node_id]),node=nodeResult.rows[0];
- if(!node)throw new Error("Storage bucket is unavailable");
- const {client,bucket}=clientFor(node);
- await client.send(new CompleteMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id,MultipartUpload:{Parts:parts.map(p=>({PartNumber:Number(p.part_number),ETag:p.etag}))}}));
- const mediaRow=await pool.query("SELECT media_type FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
- const mediaType=mediaRow.rows[0]?.media_type;
- if(mediaType==="image"&&session.original_name.match(/\.(jpe?g|png|heic|heif|webp|tiff?|avif|bmp|gif)$/i)){
-  await enqueueMetadataJob(user.id,session.media_id,node,session.object_key,null);
- }
- let thumbnailQueued=false;
- const videoMeta=await pool.query("SELECT width,height,duration_seconds FROM public.media_items WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
- const dimensions=videoMeta.rows[0]||{};
- if(mediaType==="video"&&/\.(mp4|m4v|mov|mkv|avi|webm|3gp|mts|m2ts|3g2)$/i.test(session.original_name)){
-  await enqueueVideoThumbnailJob(user.id,session.media_id,node,session.object_key,dimensions.duration_seconds);
-  thumbnailQueued=true;
- }
- await pool.query("UPDATE public.media_items SET status='ready',updated_at=now() WHERE id=$1 AND owner_id=$2",[session.media_id,user.id]);
- await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[id]);
- return json(res,200,{ok:true,mediaId:session.media_id,storage:node.name,thumbnailQueued});
+ const job=await enqueueMediaCompletionJob(session,user);
+ runMediaCompletionQueue().catch(()=>{});
+ return json(res,202,{ok:true,jobId:job.id,status:job.status,mediaId:session.media_id});
 }
 async function abortMediaUpload(req,res,user){
  const body=await readJsonBody(req),id=String(body.uploadId||"");
@@ -597,7 +670,7 @@ const server=http.createServer(async(req,res)=>{
     storage002Configured:!!(process.env.HF_S3_ACCESS_KEY_002&&process.env.HF_S3_SECRET_KEY_002)
   });
   if((req.method==="GET"||req.method==="HEAD")&&url.pathname==="/media-proxy"){try{return await handleMediaProxy(req,res,url);}catch(error){console.error("Media proxy error:",error?.stack||error);if(!res.headersSent)return json(res,error.$metadata?.httpStatusCode||500,{error:"Could not load media"});res.destroy(error);return;}}
-  if(req.method==="GET"&&url.pathname==="/archive-job"){try{const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});return await getArchiveJob(req,res,user,url);}catch(error){console.error(error);return json(res,500,{error:"Could not read archive status"});}}
+  if(req.method==="GET"&&(url.pathname==="/archive-job"||url.pathname==="/media-upload/status")){try{const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});return url.pathname==="/media-upload/status"?await getMediaUploadStatus(req,res,user,url):await getArchiveJob(req,res,user,url);}catch(error){console.error(error);return json(res,500,{error:"Could not read archive status"});}}
   if(req.method!=="POST"||!["/upload","/thumbnail","/upload-archive","/archive-upload/init","/archive-upload/part","/archive-upload/complete","/archive-upload/abort","/media-upload/init","/media-upload/part","/media-upload/complete","/media-upload/abort"].includes(url.pathname))return json(res,404,{error:"Not found"});
   try{
     const user=await auth(req);if(!user)return json(res,401,{error:"Sign in required"});
@@ -616,6 +689,8 @@ const server=http.createServer(async(req,res)=>{
 if(process.env.ARCHIVE_WORKER_MODE==="true"){runArchiveWorker().catch(error=>{console.error(error);process.exit(1);});}
 else ensureMetadataJobsTable().then(async()=>{
  await cleanupExpiredUploadSessions();
+ await ensureMediaCompletionJobsTable();
+ setInterval(()=>runMediaCompletionQueue(),2000);
  setInterval(()=>cleanupExpiredUploadSessions().catch(error=>console.error("Upload session cleanup failed:",error?.message||error)),10*60*1000);
  server.listen(PORT,"0.0.0.0",()=>console.log("Oriant Photos worker listening on "+PORT));
 }).catch(error=>{console.error("Metadata queue table init failed",error);process.exit(1);});
