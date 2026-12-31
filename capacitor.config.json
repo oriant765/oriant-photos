@@ -1,0 +1,12 @@
+{
+  "appId": "com.oriant.photos",
+  "appName": "Oriant Photos",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#f4faf8"
+  }
+}
