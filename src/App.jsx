@@ -8,7 +8,9 @@ import {
   File as FileIcon, FileText, FileImage, FileVideo, Music, Archive, FileCode
 } from 'lucide-react';
 
-const WORKER_URL = '/worker';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+const WORKER_URL = import.meta.env.VITE_WORKER_URL || '/worker';
+const apiUrl = (path) => new URL(path, API_BASE_URL || window.location.origin);
 const LIBRARY_PAGE_SIZE = 500;
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
@@ -222,7 +224,7 @@ export default function App() {
   useEffect(()=>{try{const saved=localStorage.getItem('oriant-photos-session');if(saved){const parsed=JSON.parse(saved);if(parsed?.access_token)setSession(parsed);}}catch{}setAuthLoading(false);},[]);
 
   const api=useCallback(async(action,body={},method='POST',params={})=>{
-    const url=new URL('/api/media',window.location.origin);
+    const url=apiUrl('/api/media');
     if(method==='GET') Object.entries(params).forEach(([k,v])=>url.searchParams.set(k,String(v)));
     const response=await fetch(url,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(method==='POST'?{body:JSON.stringify({action,...body})}:{})});
     const data=await response.json().catch(()=>({}));
@@ -230,7 +232,7 @@ export default function App() {
     return data;
   },[token]);
 
-  useEffect(()=>{const shareToken=new URLSearchParams(window.location.search).get('share');if(!shareToken)return;let active=true;setPublicLoading(true);fetch('/api/public-folder?token='+encodeURIComponent(shareToken)).then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Не удалось открыть папку.');if(active)setPublicFolder(data);}).catch(error=>{if(active)setPublicError(error.message);}).finally(()=>{if(active)setPublicLoading(false);});return()=>{active=false;}},[]);
+  useEffect(()=>{const shareToken=new URLSearchParams(window.location.search).get('share');if(!shareToken)return;let active=true;setPublicLoading(true);fetch(apiUrl('/api/public-folder?token='+encodeURIComponent(shareToken))).then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Не удалось открыть папку.');if(active)setPublicFolder(data);}).catch(error=>{if(active)setPublicError(error.message);}).finally(()=>{if(active)setPublicLoading(false);});return()=>{active=false;}},[]);
   const loadFolders=useCallback(async()=>{if(!token)return;try{const data=await api('folders');setFolders(data.folders||[]);}catch(e){setError(e.message);}},[token,api]);
   useEffect(()=>{if(token&&(activeTab==='folders'||activeTab==='library'))loadFolders();},[activeTab,token,loadFolders]);
   useEffect(()=>{if(token&&(activeTab==='files'||activeTab==='library'))loadDriveFolder(null);},[activeTab,token]);
@@ -326,7 +328,7 @@ export default function App() {
   async function signIn(e){
     e.preventDefault();setAuthError('');
     try{
-      const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+      const response=await fetch(apiUrl('/api/login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
       const data=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(data.error||'Не удалось войти.');
       const nextSession={access_token:data.token,user:{email:'Oriant'}};
