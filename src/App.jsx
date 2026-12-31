@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 
 // Native builds point API traffic to the production API while media uploads go straight to Railway.
+// This also keeps large upload payloads off the website hosting bandwidth meter.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 const WORKER_URL = import.meta.env.VITE_WORKER_URL || '/worker';
 const apiUrl = (path) => new URL(path, API_BASE_URL || window.location.origin);
