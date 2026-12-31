@@ -110,7 +110,7 @@ async function processArchive(stream,user){
 async function cleanupExpiredUploadSessions(){
  await ensureMediaUploadTables();
  await ensureArchiveJobsTable();
- const media=await pool.query("SELECT * FROM public.media_upload_sessions WHERE created_at < now()-interval '30 minutes' ORDER BY created_at ASC LIMIT 100");
+ const media=await pool.query("SELECT * FROM public.media_upload_sessions WHERE created_at < now()-interval '24 hours' ORDER BY created_at ASC LIMIT 100");
  for(const session of media.rows){
   const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[session.storage_node_id]);
   const node=nodeResult.rows[0];
@@ -295,7 +295,7 @@ async function runMediaCompletionQueue(){
   try{await processMediaCompletionJob(job);}
   catch(error){
    console.error("Media upload finalization failed",job.id,error?.stack||error);
-   await pool.query("UPDATE public.media_upload_completion_jobs SET status='failed',error=$1,locked_at=NULL,updated_at=now() WHERE id=$2",[String(error?.message||"Upload finalization failed").slice(0,1000),job.id]).catch(()=>{});
+   await pool.query("UPDATE public.media_upload_completion_jobs SET status=CASE WHEN attempts<4 THEN 'queued' ELSE 'failed' END,error=$1,locked_at=NULL,updated_at=now() WHERE id=$2",[String(error?.message||"Upload finalization failed").slice(0,1000),job.id]).catch(()=>{});
   }
  }catch(error){console.error("Media completion queue error",error?.message||error);}
  finally{mediaCompletionBusy=false;}
@@ -325,6 +325,8 @@ async function abortMediaUpload(req,res,user){
  if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:"Invalid upload id"});
  const found=await pool.query("SELECT * FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[id,user.id]),session=found.rows[0];
  if(!session)return json(res,200,{ok:true});
+ const queued=await pool.query("SELECT id FROM public.media_upload_completion_jobs WHERE upload_session_id=$1 AND owner_id=$2 AND status IN ('queued','processing')",[id,user.id]);
+ if(queued.rows[0])return json(res,202,{ok:true,finalizationInProgress:true});
  const nodeResult=await pool.query("SELECT id,name,namespace,bucket_name FROM public.storage_nodes WHERE id=$1",[session.storage_node_id]),node=nodeResult.rows[0];
  if(node){const {client,bucket}=clientFor(node);await client.send(new AbortMultipartUploadCommand({Bucket:bucket,Key:session.object_key,UploadId:session.s3_upload_id})).catch(error=>console.error("Could not abort media multipart upload:",error?.message||error));await removeReserved(user,session.media_id,node,session.object_key);}
  await pool.query("DELETE FROM public.media_upload_sessions WHERE id=$1",[id]);
