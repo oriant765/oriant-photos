@@ -19,7 +19,8 @@
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "fflate": "0.8.2",
-    "@capacitor/core": "^6.2.1"
+    "@capacitor/core": "^6.2.1",
+    "@capacitor/android": "^6.2.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "4.3.4",
