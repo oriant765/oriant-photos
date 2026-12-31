@@ -8,6 +8,7 @@ import {
   File as FileIcon, FileText, FileImage, FileVideo, Music, Archive, FileCode
 } from 'lucide-react';
 
+// Native builds point API traffic to the production API while media uploads go straight to Railway.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 const WORKER_URL = import.meta.env.VITE_WORKER_URL || '/worker';
 const apiUrl = (path) => new URL(path, API_BASE_URL || window.location.origin);
