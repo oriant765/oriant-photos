@@ -567,20 +567,26 @@ export default async function handler(req, res) {
       return send(res,200,{ok:true});
     }
 
-    if (action === "delete-permanently") {
+    if (action === "delete-permanently" || action === "bulk-delete-permanently") {
+      const ids = action === "bulk-delete-permanently"
+        ? [...new Set((Array.isArray(body.mediaIds) ? body.mediaIds : []).map(String))].slice(0,1000)
+        : [String(body.mediaId || "")];
+      if (!ids.length || ids.some(id => !/^[0-9a-f-]{36}$/i.test(id))) return send(res,400,{error:"Некорректный список файлов."});
       const result = await db.query(
-        "SELECT id,storage_node_id,object_key,thumbnail_key,preview_key FROM public.media_items WHERE id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL",
-        [body.mediaId,user.id]
+        "SELECT id,storage_node_id,object_key,thumbnail_key,preview_key FROM public.media_items WHERE id=ANY($1::uuid[]) AND owner_id=$2 AND deleted_at IS NOT NULL",
+        [ids,user.id]
       );
-      const row=result.rows[0];
-      if (!row) return send(res,404,{error:"Файл не найден в корзине."});
-      const node=await getNode(db,row.storage_node_id);
-      const {client,bucket}=storageConfig(node);
-      await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.object_key}));
-      if (row.thumbnail_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.thumbnail_key}));
-      if (row.preview_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.preview_key}));
-      await db.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[body.mediaId,user.id]);
-      return send(res,200,{ok:true});
+      let deleted=0;
+      for (const row of result.rows) {
+        const node=await getNode(db,row.storage_node_id);
+        const {client,bucket}=storageConfig(node);
+        await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.object_key}));
+        if (row.thumbnail_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.thumbnail_key}));
+        if (row.preview_key) await client.send(new DeleteObjectCommand({Bucket:bucket,Key:row.preview_key}));
+        await db.query("DELETE FROM public.media_items WHERE id=$1 AND owner_id=$2",[row.id,user.id]);
+        deleted++;
+      }
+      return send(res,200,{ok:true,deleted});
     }
 
     if (action === "stats") {
