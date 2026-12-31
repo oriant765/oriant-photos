@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/worker/:path*",
-      "destination": "https://media-worker-production-1435f042.up.railway.app/:path*"
+      "destination": "https://media-worker-production-a57d6c87.up.railway.app/:path*"
     }
   ]
 }
