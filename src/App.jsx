@@ -83,14 +83,27 @@ async function uploadMediaInChunks(file,token,metadata,onProgress,partConcurrenc
   const initData=await initResponse.json().catch(()=>({}));
   if(!initResponse.ok){const error=new Error(initData.error||'Не удалось начать загрузку файла.');if(initData.code==='DUPLICATE_FILE'||initData.duplicate===true){error.code='DUPLICATE_FILE';error.duplicate=true;}throw error;}
   const uploadId=initData.uploadId,partSize=Number(initData.partSize)||20*1024*1024;
+  let completionQueued=false;
   try{
     await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/media-upload/part',onProgress,errorLabel:'файла',partConcurrency});
     const completeResponse=await fetch(WORKER_URL+'/media-upload/complete',{method:'POST',headers,body:JSON.stringify({uploadId})});
     const completeData=await completeResponse.json().catch(()=>({}));
-    if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось завершить загрузку файла.');
-    return completeData;
+    if(!completeResponse.ok)throw new Error(completeData.error||'Не удалось передать файл на финальную обработку.');
+    completionQueued=true;
+    const jobId=completeData.jobId;
+    if(!jobId)throw new Error('Сервер не вернул идентификатор финальной обработки.');
+    const startedAt=Date.now();
+    while(Date.now()-startedAt<30*60*1000){
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      const statusResponse=await fetch(WORKER_URL+'/media-upload/status?id='+encodeURIComponent(jobId),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+      const statusData=await statusResponse.json().catch(()=>({}));
+      if(!statusResponse.ok)throw new Error(statusData.error||'Не удалось проверить завершение загрузки.');
+      if(statusData.status==='completed')return {ok:true,mediaId:statusData.media_id||completeData.mediaId,thumbnailQueued:true};
+      if(statusData.status==='failed')throw new Error(statusData.error||'Не удалось завершить сохранение файла.');
+    }
+    throw new Error('Файл передан, но его сохранение всё ещё обрабатывается. Подожди немного и обнови страницу — повторно загружать файл не нужно.');
   }catch(error){
-    await fetch(WORKER_URL+'/media-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId}),keepalive:true}).catch(()=>{});
+    if(!completionQueued)await fetch(WORKER_URL+'/media-upload/abort',{method:'POST',headers,body:JSON.stringify({uploadId}),keepalive:true}).catch(()=>{});
     throw error;
   }
 }
