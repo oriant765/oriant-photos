@@ -6,6 +6,13 @@ const { Pool } = pg;
 import { S3Client, DeleteObjectCommand, GetObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import unzipper from "unzipper";
+import loginApi from "../api/login.js";
+import healthApi from "../api/health.js";
+import mediaApi from "../api/media.js";
+import previewStreamApi from "../api/preview-stream.js";
+import publicDownloadApi from "../api/public-download.js";
+import publicFolderApi from "../api/public-folder.js";
+import publicOpenApi from "../api/public-open.js";
 
 const PORT=Number(process.env.PORT||3000);
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:4,idleTimeoutMillis:10000});
@@ -518,8 +525,9 @@ async function runArchiveWorker(){
 function cors(req,res){
   const origin=req.headers.origin||"";
   if(allowedOrigins.includes(origin)){res.setHeader("Access-Control-Allow-Origin",origin);res.setHeader("Vary","Origin");}
-  res.setHeader("Access-Control-Allow-Methods","GET,POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers","Authorization,Content-Type");
+  else if(origin==="null"||origin==="file://"){res.setHeader("Access-Control-Allow-Origin","*");}
+  res.setHeader("Access-Control-Allow-Methods","GET,HEAD,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers","Authorization,Content-Type,Range");
 }
 function auth(req){
  const secret=process.env.ORIANT_PHOTOS_PASSWORD,token=String(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
@@ -661,10 +669,37 @@ async function handleMediaProxy(req,res,url){
  object.Body.pipe(res);
 }
 
+const apiHandlers={
+ "/api/health":healthApi,
+ "/api/login":loginApi,
+ "/api/media":mediaApi,
+ "/api/preview-stream":previewStreamApi,
+ "/api/public-download":publicDownloadApi,
+ "/api/public-folder":publicFolderApi,
+ "/api/public-open":publicOpenApi
+};
+async function dispatchApi(req,res,url){
+ const handler=apiHandlers[url.pathname];
+ if(!handler)return false;
+ req.query=Object.fromEntries(url.searchParams.entries());
+ req.body={};
+ if(req.method==="POST"&&String(req.headers["content-type"]||"").includes("application/json")){
+  const chunks=[];let total=0;
+  for await(const chunk of req){total+=chunk.length;if(total>2*1024*1024){json(res,413,{error:"Request body is too large"});return true;}chunks.push(chunk);}
+  try{req.body=chunks.length?JSON.parse(Buffer.concat(chunks).toString("utf8")):{};}
+  catch{json(res,400,{error:"Invalid JSON body"});return true;}
+ }
+ res.status=function(code){res.statusCode=code;return res;};
+ res.json=function(data){if(!res.headersSent)res.setHeader("Content-Type","application/json; charset=utf-8");res.end(JSON.stringify(data));return res;};
+ try{await handler(req,res);}
+ catch(error){console.error("API route failed:",url.pathname,error?.stack||error);if(!res.headersSent)json(res,error.status||500,{error:error.message||"Internal API error"});else res.end();}
+ return true;
+}
 const server=http.createServer(async(req,res)=>{
   cors(req,res);
   if(req.method==="OPTIONS"){res.writeHead(204);return res.end();}
   const url=new URL(req.url,"http://localhost");
+  if(url.pathname.startsWith("/api/")&&await dispatchApi(req,res,url))return;
   if(req.method==="GET"&&url.pathname==="/health")return json(res,200,{
     ok:true,databaseConfigured:!!process.env.DATABASE_URL,
     authConfigured:!!process.env.ORIANT_PHOTOS_PASSWORD,
