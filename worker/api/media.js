@@ -210,7 +210,8 @@ export default async function handler(req, res) {
       await db.query("ALTER TABLE public.drive_files ADD COLUMN IF NOT EXISTS share_token text");
       const token=crypto.randomBytes(24).toString("hex");
       const result=await db.query("UPDATE public.drive_files SET share_token=COALESCE(share_token,$1) WHERE media_id=$2 AND owner_id=$3 RETURNING share_token",[token,mediaId,user.id]);
-      const publicApiBase="https://"+String(process.env.RAILWAY_PUBLIC_DOMAIN||"media-worker-production-a57d6c87.up.railway.app").replace(/^https?:\\/\\//,"");
+      const railwayDomain=String(process.env.RAILWAY_PUBLIC_DOMAIN||"media-worker-production-a57d6c87.up.railway.app");
+       const publicApiBase=railwayDomain.startsWith("http")?railwayDomain:"https://"+railwayDomain;
        return send(res,200,{share_url:publicApiBase+"/api/public-download?token="+result.rows[0].share_token+"&id="+mediaId});
     }
     if (action === "file-unshare") {
