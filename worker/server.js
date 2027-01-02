@@ -154,24 +154,37 @@ async function cleanupExpiredUploadSessions(){
  }
 }
 
+let mediaUploadTablesPromise=null;
 async function ensureMediaUploadTables(){
- await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_sessions (
-  id uuid PRIMARY KEY, media_id uuid NOT NULL UNIQUE, owner_id uuid NOT NULL,
-  storage_node_id uuid NOT NULL, object_key text NOT NULL, original_name text NOT NULL,
-  file_size_bytes bigint NOT NULL, s3_upload_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
- )`);
- await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_parts (
-  upload_session_id uuid NOT NULL REFERENCES public.media_upload_sessions(id) ON DELETE CASCADE,
-  part_number integer NOT NULL, etag text NOT NULL, size_bytes bigint NOT NULL,
-  updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(upload_session_id,part_number)
- )`);
+ if(!mediaUploadTablesPromise){
+  mediaUploadTablesPromise=(async()=>{
+   await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_sessions (
+    id uuid PRIMARY KEY, media_id uuid NOT NULL UNIQUE, owner_id uuid NOT NULL,
+    storage_node_id uuid NOT NULL, object_key text NOT NULL, original_name text NOT NULL,
+    file_size_bytes bigint NOT NULL, s3_upload_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+   )`);
+   await pool.query(`CREATE TABLE IF NOT EXISTS public.media_upload_parts (
+    upload_session_id uuid NOT NULL REFERENCES public.media_upload_sessions(id) ON DELETE CASCADE,
+    part_number integer NOT NULL, etag text NOT NULL, size_bytes bigint NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(upload_session_id,part_number)
+   )`);
+  })();
+ }
+ try{await mediaUploadTablesPromise;}catch(error){mediaUploadTablesPromise=null;throw error;}
 }
 async function initMediaUpload(req,res,user){
  await ensureMediaUploadTables();
  const body=await readJsonBody(req),fileName=safeName(body.fileName),size=Number(body.size),mimeType=String(body.mimeType||"application/octet-stream");
  if(!Number.isSafeInteger(size)||size<1)return json(res,400,{error:"Некорректный размер файла."});
 
- const uploadId=crypto.randomUUID();
+ const requestedUploadId=String(body.uploadId||"");
+ const uploadId=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedUploadId)?requestedUploadId:crypto.randomUUID();
+ const existing=await pool.query("SELECT media_id,file_size_bytes,original_name FROM public.media_upload_sessions WHERE id=$1 AND owner_id=$2",[uploadId,user.id]);
+ if(existing.rows[0]){
+  const session=existing.rows[0];
+  if(Number(session.file_size_bytes)!==size||session.original_name!==fileName)return json(res,409,{error:"Идентификатор загрузки уже используется другим файлом."});
+  return json(res,200,{uploadId,mediaId:session.media_id,partSize:20*1024*1024,resumed:true});
+ }
  const captureAt=body.captureAt?new Date(body.captureAt):null;
  const validCapture=captureAt&&!Number.isNaN(captureAt.getTime())?captureAt.toISOString():null;
  const reservation=await reserveMedia(user,fileName,mimeType,size,{captureAt:validCapture,width:body.width,height:body.height,duration:body.duration,cameraMake:body.cameraMake,cameraModel:body.cameraModel,mediaType:body.purpose==="drive"?"other":undefined});
