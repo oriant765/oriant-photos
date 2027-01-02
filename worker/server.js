@@ -17,7 +17,7 @@ import publicOpenApi from "./api/public-open.js";
 const PORT=Number(process.env.PORT||3000);
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:4,idleTimeoutMillis:10000});
 const s3Clients=new Map();
-const allowedOrigins=(process.env.FRONTEND_ORIGIN||"").split(",").map(x=>x.trim()).filter(Boolean);
+const allowedOrigins=[...new Set([...(process.env.FRONTEND_ORIGIN||"").split(",").map(x=>x.trim()).filter(Boolean),"https://localhost","http://localhost","capacitor://localhost"])];
 const json=(res,status,data)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));};
 const safeName=(s)=>String(s||"file").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu,"_").slice(0,140)||"file";
 const mediaMime=(name)=>{
