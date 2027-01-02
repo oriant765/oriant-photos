@@ -271,7 +271,7 @@ export default function App() {
     }catch(e){failed++;setDriveFileProgress(current=>current.map(item=>item.id===index?{...item,status:'Ошибка'}:item));setError(file.name+': '+(e.message||'Ошибка загрузки.'));}
     finally{setDriveUploadProgress(current=>({...current,done:current.done+1,current:file.name,transferred}));}};
     const runner=async()=>{while(true){const index=next++;if(index>=files.length)return;await uploadOne(files[index],index);}};
-    await Promise.all(Array.from({length:Math.min(4,files.length)},runner));
+    await Promise.all(Array.from({length:Math.min(IS_ANDROID_APP?1:4,files.length)},runner));
     setDriveUploading(false);setDriveUploadSpeed(0);await loadDriveFolder(targetFolderId);try{setStats(await api('stats'));}catch{}notify('Загружено файлов: '+done+(failed?' · ошибок: '+failed:''));
   }
   async function shareDriveFile(item){try{const data=await api('file-share',{mediaId:item.id});await navigator.clipboard.writeText(data.share_url);notify('Ссылка на файл скопирована');}catch(e){setError(e.message||'Не удалось создать ссылку.');}}
@@ -426,7 +426,7 @@ export default function App() {
         const meta=await readFileMetadata(file);
         if(!WORKER_URL)throw new Error('Сервис загрузки не настроен.');
         updateStage('Загрузка частями: '+file.name);
-        const partConcurrency=files.length===1?8:files.length<=4?4:2;
+        const partConcurrency=IS_ANDROID_APP?2:(files.length===1?8:files.length<=4?4:2);
         const created=await uploadMediaInChunks(file,token,{captureAt:meta.captureAt,lastModified:file.lastModified||Date.now(),width:meta.width||'',height:meta.height||'',duration:meta.duration||'',cameraMake:meta.cameraMake||'',cameraModel:meta.cameraModel||''},reportTransfer,partConcurrency);
         mediaId=created.mediaId;
         if(targetFolderId&&mediaId)await api('folder-add',{folderId:targetFolderId,mediaIds:[mediaId]});
