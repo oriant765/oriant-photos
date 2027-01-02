@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Zip, ZipPassThrough } from 'fflate';
 import {
   Aperture, Images, Video, CalendarDays, Heart, Trash2, Upload,
@@ -10,6 +11,7 @@ import {
 
 // Native builds point API traffic to the production API while media uploads go straight to Railway.
 // This also keeps large upload payloads off the website hosting bandwidth meter.
+const IS_ANDROID_APP = Capacitor.getPlatform() === 'android';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 const WORKER_URL = import.meta.env.VITE_WORKER_URL || '/worker';
 const apiUrl = (path) => new URL(path, API_BASE_URL || window.location.origin);
@@ -32,6 +34,7 @@ function uploadWithProgress(url,form,token,onProgress){
     };
     xhr.onerror=()=>reject(new Error('Соединение прервано во время загрузки.'));
     xhr.onabort=()=>reject(new Error('Загрузка отменена.'));
+     xhr.ontimeout=()=>reject(new Error('Истекло время ожидания сети при передаче части файла.'));
     xhr.send(form);
   });
 }
@@ -83,10 +86,23 @@ async function uploadMultipartParts({file,token,uploadId,partSize,endpoint,onPro
 
 async function uploadMediaInChunks(file,token,metadata,onProgress,partConcurrency=2){
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
-  const initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:JSON.stringify({fileName:file.name,size:file.size,mimeType:file.type,...metadata})});
+  // Reuse the same idempotency key on retries: Android WebView can close a request
+  // even after Railway has created the multipart session.
+  const clientUploadId=crypto.randomUUID();
+  const initBody=JSON.stringify({uploadId:clientUploadId,fileName:file.name,size:file.size,mimeType:file.type,...metadata});
+  let initResponse=null,initNetworkError=null;
+  for(let attempt=0;attempt<4;attempt++){
+    try{
+      initResponse=await fetch(WORKER_URL+'/media-upload/init',{method:'POST',headers,body:initBody,cache:'no-store'});
+      if(initResponse.ok||![408,429,499].includes(initResponse.status)&&initResponse.status<500)break;
+      initNetworkError=new Error('Сервер временно недоступен (HTTP '+initResponse.status+').');
+    }catch(error){initNetworkError=error;}
+    if(attempt<3)await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));
+  }
+  if(!initResponse)throw new Error('Не удалось связаться с сервером загрузки после нескольких попыток: '+(initNetworkError?.message||'ошибка сети'));
   const initData=await initResponse.json().catch(()=>({}));
-  if(!initResponse.ok){const error=new Error(initData.error||'Не удалось начать загрузку файла.');if(initData.code==='DUPLICATE_FILE'||initData.duplicate===true){error.code='DUPLICATE_FILE';error.duplicate=true;}throw error;}
-  const uploadId=initData.uploadId,partSize=Number(initData.partSize)||20*1024*1024;
+  if(!initResponse.ok){const error=new Error(initData.error||initNetworkError?.message||'Не удалось начать загрузку файла.');if(initData.code==='DUPLICATE_FILE'||initData.duplicate===true){error.code='DUPLICATE_FILE';error.duplicate=true;}throw error;}
+  const uploadId=initData.uploadId||clientUploadId,partSize=Number(initData.partSize)||20*1024*1024;
   let completionQueued=false;
   try{
     await uploadMultipartParts({file,token,uploadId,partSize,endpoint:WORKER_URL+'/media-upload/part',onProgress,errorLabel:'файла',partConcurrency});
@@ -249,7 +265,7 @@ export default function App() {
     let done=0,failed=0,next=0,transferred=0,lastAt=Date.now(),lastBytes=0;
     const uploadOne=async(file,index)=>{try{
       if(!file.size)throw new Error('Файл пустой.');
-      const partConcurrency=files.length===1?8:files.length<=4?4:2;
+      const partConcurrency=IS_ANDROID_APP?2:(files.length===1?8:files.length<=4?4:2);
       const created=await uploadMediaInChunks(file,token,{purpose:'drive'},({loaded})=>{const currentLoaded=Math.min(file.size,Number(loaded)||0);setDriveUploadProgress(current=>({...current,current:file.name,loaded:currentLoaded,size:file.size,transferred:transferred+currentLoaded}));setDriveFileProgress(current=>current.map(item=>item.id===index?{...item,loaded:currentLoaded,status:'Загружается'}:item));const now=Date.now();if(now-lastAt>450){const total=transferred+currentLoaded;setDriveUploadSpeed(Math.max(0,total-lastBytes)/Math.max(.001,(now-lastAt)/1000));lastAt=now;lastBytes=total;}},partConcurrency);
       await api('file-add',{mediaId:created.mediaId,folderId:targetFolderId});done++;transferred+=file.size;setDriveFileProgress(current=>current.map(item=>item.id===index?{...item,loaded:file.size,status:'Завершён'}:item));
     }catch(e){failed++;setDriveFileProgress(current=>current.map(item=>item.id===index?{...item,status:'Ошибка'}:item));setError(file.name+': '+(e.message||'Ошибка загрузки.'));}
